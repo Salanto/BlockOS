@@ -174,6 +174,85 @@ return function(t)
     end)
   end)
 
+  t.it("disk labels list the packages and fit in 32 characters", function()
+    local _, repo = new_repo()
+    t.eq(repo.label_for({ "net", "core" }), "pkgs: core, net")
+    t.eq(repo.label_for({}), "pkgs: empty")
+    local many = repo.label_for({ "core", "net", "logistics-node", "mail-server", "domain" })
+    t.ok(#many <= repo.LABEL_MAX, "label too long: " .. many)
+    t.ok(many:find("%+%d+$"), "expected a +N count: " .. many)
+    t.ok(#repo.label_for({ string.rep("x", 40) }) <= repo.LABEL_MAX)
+  end)
+
+  -- Two real-looking drives (peripheral names, labels) through diskstore's hooks.
+  local MOUNTS = { drive_0 = "sandbox-pkgdisk1", drive_1 = "sandbox-pkgdisk2" }
+
+  local function with_fake_drives(labels, body)
+    local import = t.fresh_import()
+    for _, mount in pairs(MOUNTS) do
+      fs.makeDir("/" .. mount)
+    end
+    local diskstore = import("diskstore")
+    diskstore.env.peripheral = t.fake_peripherals({
+      drive_0 = { types = { "drive" }, methods = {} },
+      drive_1 = { types = { "drive" }, methods = {} },
+    })
+    diskstore.env.disk = {
+      hasData = function(name) return MOUNTS[name] ~= nil end,
+      getMountPath = function(name) return MOUNTS[name] end,
+      getLabel = function(name) return labels[name] end,
+      setLabel = function(name, label) labels[name] = label end,
+    }
+    local repo = import("repo")
+    import("config").set(repo.STORAGE_SETTING, "disks")
+    local ok, err = pcall(body, import, repo)
+    settings.unset(repo.STORAGE_SETTING)
+    for _, mount in pairs(MOUNTS) do
+      fs.delete("/" .. mount)
+    end
+    if not ok then
+      error(err, 0)
+    end
+  end
+
+  t.it("labels disks with their packages but keeps a player's own label", function()
+    local labels = { drive_1 = "My floppy" }
+    with_fake_drives(labels, function(import, repo)
+      local disks = repo.disks()
+      t.eq(#disks, 2)
+      t.eq(disks[1].drive, "drive_0")
+      repo.store(encode(import, "beta", "1.0.0"))
+      repo.store(encode(import, "alpha", "1.0.0"))
+      t.eq(repo.scan().alpha.root, "/sandbox-pkgdisk1")
+      t.eq(repo.label_disks(), 1)
+      t.eq(labels.drive_0, "pkgs: alpha, beta")
+      t.eq(labels.drive_1, "My floppy", "a player's label stays")
+      t.eq(repo.label_disks(), 0, "unchanged labels are not written again")
+
+      t.ok(repo.move("beta", "/sandbox-pkgdisk2"))
+      t.eq(repo.scan().beta.root, "/sandbox-pkgdisk2")
+      repo.label_disks()
+      t.eq(labels.drive_0, "pkgs: alpha")
+      t.eq(labels.drive_1, "My floppy")
+    end)
+  end)
+
+  t.it("moves and removes packages", function()
+    local import, repo = new_repo()
+    repo.store(encode(import, "alpha", "1.0.0"))
+    local other = repo.scan().alpha.root == t.sandbox .. "/drive1" and t.sandbox .. "/drive2"
+      or t.sandbox .. "/drive1"
+    t.ok(repo.move("alpha", other))
+    t.eq(repo.scan().alpha.root, other)
+    t.ok(repo.read("alpha"), "readable after the move")
+    repo.set_rule("alpha", { "engineers" })
+    t.ok(repo.remove("alpha"))
+    t.eq(repo.scan().alpha, nil)
+    t.eq(repo.rules().alpha, nil, "its access rule goes too")
+    t.ok(not repo.remove("alpha"))
+    t.ok(not repo.move("nothing", other))
+  end)
+
   t.it("pkg installs from the server over rpc", function()
     local import, repo, rpc = new_repo()
     local core_files = { ["blockos/boot.lua"] = "-- boot", ["blockos/kernel/x.lua"] = "return 1" }

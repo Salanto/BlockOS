@@ -230,6 +230,13 @@ Alarms:
 - **Speaker:** plays a note, any Minecraft sound, or a `.dfpwm` recording (an "ALERT!" voice
   clip works). Set it with `logistics sound ...`.
 - **Board:** `logistics board <monitor or Display Link>`, on any computer. A big monitor (about
+`pkgserver` on its own opens the manager (full screen, like `dsa`): a Packages tab (import,
+limit to groups by ticking them, move to another disk, remove) and a Disks tab (each disk with
+its drive, free space and packages; switch between disks first and computer first). Floppies
+holding packages are labelled with what is on them (`pkgs: core, net +3`), so hovering the item
+in-game tells you; a label you gave a floppy yourself is kept. `pkgserver disks` prints the same
+per disk.
+
   5x3 blocks) shows the **wall**: the controller on the left, every node stacked on the right
   with its chests coloured by how full they are, items flying along the rows as they move,
   and low items, alerts and recent moves under the controller. Nodes that can reach GPS

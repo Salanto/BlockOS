@@ -21,21 +21,30 @@ diskstore.env = {
   free = nil, -- optional function(path) -> bytes (tests fake full disks)
 }
 
--- Mount paths of every drive with a disk in it, sorted (a stable order to fill).
+--- Every drive with a usable disk in it, sorted by mount path (a stable order to fill).
 -- BlockOS install and package disks (index.lua at the top) are never used: they are
 -- taken out again after installing.
-local function disk_paths()
-  local paths = {}
+-- @treturn {table...} { path = "/disk2", drive = peripheral name }
+function diskstore.drives()
+  local drives = {}
   local api, disk_api = diskstore.env.peripheral, diskstore.env.disk
   for _, name in ipairs(api.getNames()) do
     if api.hasType(name, "drive") and disk_api.hasData(name) then
       local path = disk_api.getMountPath(name)
       if path and not fs.exists(fs.combine(path, "index.lua")) then
-        paths[#paths + 1] = "/" .. path
+        drives[#drives + 1] = { path = "/" .. path, drive = name }
       end
     end
   end
-  table.sort(paths)
+  table.sort(drives, function(a, b) return a.path < b.path end)
+  return drives
+end
+
+local function disk_paths()
+  local paths = {}
+  for index, found in ipairs(diskstore.drives()) do
+    paths[index] = found.path
+  end
   return paths
 end
 

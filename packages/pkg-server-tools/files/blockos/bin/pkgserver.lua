@@ -1,9 +1,12 @@
 -- pkgserver: manage the packages this computer serves.
 --
+--   pkgserver                             the manager (full screen, like dsa)
 --   pkgserver status                      drives, free space and packages
+--   pkgserver disks                       each disk and the packages on it
 --   pkgserver import --disk | --tag <tag> | --latest
 --   pkgserver allow <name> <group...>     restrict a package to groups
 --   pkgserver public <name>               make a package public again
+--   pkgserver remove <name>               stop serving a package
 --   pkgserver storage [computer|disks]    where packages go first (disks: moved off
 --                                         the computer whenever a disk has room)
 local args = { ... }
@@ -13,13 +16,14 @@ local config = import("config")
 local repo = import("repo")
 
 local function print_usage()
-  print("Usage: pkgserver status")
+  print("Usage: pkgserver (the manager) | status | disks")
   print("       pkgserver import --disk | --tag <tag> | --latest")
   print("       pkgserver allow <name> <group...> | public <name>")
+  print("       pkgserver remove <name>")
   print("       pkgserver storage [computer|disks]")
 end
 
--- Move what can go to disks now and say what is left to fix.
+-- Move what can go to disks now, relabel the disks and say what is left to fix.
 local function check_storage()
   local moved, problem = repo.check_storage()
   if moved > 0 then
@@ -56,18 +60,6 @@ local function is_admin()
   return false
 end
 
-local function find_package_disk()
-  for _, side in ipairs(peripheral.getNames()) do
-    if peripheral.getType(side) == "drive" and disk.hasData(side) then
-      local mount = "/" .. disk.getMountPath(side)
-      if fs.exists(fs.combine(mount, "index.lua")) then
-        return mount
-      end
-    end
-  end
-  return nil
-end
-
 -- Groups in `names` that no longer exist in the domain; nil if not checkable.
 local function find_unknown_groups(names)
   local found, domain = pcall(import, "domain")
@@ -99,16 +91,37 @@ local function allow(name, groups)
   ui.print(name .. " is now limited to: " .. table.concat(groups, ", "), "ok")
 end
 
-local function show_status()
+-- "disk2 (drive_3)", "/var (computer)"
+local function describe_place(root, drives)
+  if root == repo.computer_root() then
+    return root .. " (computer)"
+  end
+  return drives[root] and (root .. " (" .. drives[root] .. ")") or root
+end
+
+local function drive_names()
   local drives = {}
-  local computer = repo.computer_root()
+  for _, found in ipairs(repo.disks()) do
+    drives[found.root] = found.drive
+  end
+  return drives
+end
+
+local function show_status()
+  local drives = drive_names()
+  local by_root = repo.packages_by_root()
+  local rows = {}
   for _, root in ipairs(repo.roots()) do
-    local label = root == computer and root .. " (computer)" or root
-    drives[#drives + 1] = { root = label, free = repo.free(root) .. " bytes" }
+    rows[#rows + 1] = {
+      root = describe_place(root, drives),
+      free = string.format("%.0fKB", repo.free(root) / 1024),
+      count = #(by_root[root] or {}),
+    }
   end
   show_storage()
   ui.title("Drives")
-  ui.table({ { title = "DRIVE", key = "root" }, { title = "FREE", key = "free" } }, drives)
+  ui.table({ { title = "DRIVE", key = "root" }, { title = "FREE", key = "free" },
+    { title = "PACKAGES", key = "count" } }, rows)
 
   local rules = repo.rules()
   local packages = {}
@@ -117,7 +130,7 @@ local function show_status()
     packages[#packages + 1] = {
       name = name,
       version = meta.version,
-      drive = meta.root,
+      drive = meta.root == repo.computer_root() and "computer" or fs.getName(meta.root),
       access = rule and table.concat(rule.groups, ", ") or "public",
     }
   end
@@ -137,10 +150,29 @@ local function show_status()
   end
 end
 
+-- Each place with its label and the packages on it.
+local function show_disks()
+  local drives = drive_names()
+  local by_root = repo.packages_by_root()
+  local disk_api = import("diskstore").env.disk
+  for _, root in ipairs(repo.roots()) do
+    ui.title(describe_place(root, drives))
+    local label = drives[root] and disk_api.getLabel(drives[root])
+    if label then
+      ui.field("Label", label)
+    end
+    ui.field("Free", string.format("%.0fKB", repo.free(root) / 1024))
+    local names = by_root[root] or {}
+    ui.print(#names > 0 and table.concat(names, ", ") or "No packages.",
+      #names > 0 and "text" or "dim")
+    print()
+  end
+end
+
 local function import_packages(flag, tag)
   local source
   if flag == "--disk" then
-    local dir = find_package_disk()
+    local dir = repo.find_package_disk()
     if not dir then
       ui.print("No package disk found in an attached drive.", "error")
       return
@@ -154,36 +186,31 @@ local function import_packages(flag, tag)
     print_usage()
     return
   end
-
-  local index, err = source.index()
-  if not index then
+  local stored, err = repo.import(source, ui.print)
+  if not stored then
     ui.print(err, "error")
     return
-  end
-  local names = {}
-  for name in pairs(index.packages) do
-    names[#names + 1] = name
-  end
-  table.sort(names)
-  local fetched, packages = pkg.fetch(source, function(message) ui.print(message, "dim") end, names)
-  if not fetched then
-    ui.print(packages, "error")
-    return
-  end
-  for _, bundle in ipairs(packages) do
-    local meta, store_error = repo.store(bundle.raw)
-    if meta then
-      ui.print("Stored " .. meta.name .. " " .. meta.version, "ok")
-    else
-      ui.print(bundle.manifest.name .. ": " .. store_error, "error")
-    end
   end
   check_storage()
 end
 
+local function remove_package(name)
+  local ok, err = repo.remove(name)
+  if not ok then
+    ui.print(err, "error")
+    return
+  end
+  ui.print("Removed " .. name .. ".", "ok")
+  check_storage()
+end
+
 local command = args[1]
-if command == "status" or command == nil then
+if command == nil then
+  import("pkgserver_manager").run()
+elseif command == "status" then
   show_status()
+elseif command == "disks" then
+  show_disks()
 elseif command == "storage" and args[2] == nil then
   show_storage()
 elseif not is_admin() then
@@ -195,6 +222,8 @@ elseif command == "allow" and args[3] then
 elseif command == "public" and args[2] then
   repo.set_rule(args[2], nil)
   ui.print(args[2] .. " is now public.", "ok")
+elseif command == "remove" and args[2] then
+  remove_package(args[2])
 elseif command == "storage" then
   set_storage(args[2])
 else

@@ -320,7 +320,9 @@ Peer liveness uses the local receive time, never the sender's clock.
   drive (wired-modem drives included) plus the local disk, the computer first unless
   `blockos.pkg_server.storage = "disks"` (`pkgserver storage disks`: disks first, the service
   moves packages off the computer whenever a disk has room and keeps a `pkg_server` warn notice
-  while it cannot); `pkgserver allow <name> <group...>` restricts a package. Every `pkg`
+  while it cannot; disks holding packages get the label `pkgs: <names>`, players' own labels
+  stay); `pkgserver` alone is the manager (`pkgserver_manager`, tab_app);
+  `pkgserver allow <name> <group...>` restricts a package. Every `pkg`
   command (including `pkg update`, which replaced `update`;
   `update` stays as an alias) uses a package server when one is found: `--server[=name]`, else
   the `blockos.pkg.server` setting, the domain's `pkg` service record, then `rednet.lookup` of
