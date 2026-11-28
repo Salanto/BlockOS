@@ -8,4 +8,5 @@ return {
   optional = true,
   -- Takes over the old storage-monitor package (its config is migrated on first start).
   replaces = { "storage-monitor" },
+  category = "Storage",
 }

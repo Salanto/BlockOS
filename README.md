@@ -24,6 +24,30 @@ wget run https://github.com/Salanto/BlockOS/releases/latest/download/install.lua
 
 Either way, the first boot asks you to create an administrator account.
 
+## The desktop
+
+`pkg install desktop` gives every computer a desktop (basic ones and turtles too). A bar at
+the top always shows the **Apps** button, a tab for Home and for each open app, the number
+of notices and the clock. Apps keep running while you look at another one. Home greets you,
+lists the notices and the shortcuts.
+
+**Apps** (`apps`, or Ctrl+Space) lists everything you can open on this computer; Enter or a
+click opens it in a new tab. Its **Get apps** tab shows what the package server offers,
+grouped by what it is for, with what is installed (`*`) or has an update (`^`): Enter shows
+the details (and which services come along), `i` installs, `u` updates, `d` removes.
+
+| Keys | |
+|---|---|
+| Ctrl+Space | Apps |
+| Ctrl+Tab / Ctrl+Left / Ctrl+Right | Switch tabs |
+| Ctrl+Enter | A new Terminal |
+| Ctrl+H | Home |
+| Ctrl+W | Close the app shown |
+
+The clock shows Minecraft time; `set blockos.desktop.clock real` shows the server's clock
+(it can follow you: `profile set blockos.desktop.clock real`). `set blockos.desktop.enabled
+false` turns the desktop off on one computer.
+
 ## Everyday commands
 
 | Command | What it does |

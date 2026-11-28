@@ -8,4 +8,9 @@ return {
   description = "The pkgserver command and manager, used on the package server (pkg-server)",
   depends = { net = ">=0.1.0-0" },
   optional = true,
+  category = "Admin",
+  apps = {
+    { command = "pkgserver", title = "Package server",
+      description = "Packages, disks and who may install what" },
+  },
 }

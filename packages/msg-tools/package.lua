@@ -6,4 +6,9 @@ return {
   description = "The msg command: send and read instant messages",
   depends = { ["msg-protocol"] = ">=0.1.0-0" },
   optional = true,
+  category = "Communication",
+  apps = {
+    { command = "msg", title = "Messages", keep_open = true,
+      description = "Messages from other computers" },
+  },
 }

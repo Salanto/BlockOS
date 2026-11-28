@@ -6,4 +6,5 @@ return {
   description = "Receives instant messages and shows them as notices",
   depends = { ["msg-protocol"] = ">=0.1.0-0" },
   optional = true,
+  category = "Communication",
 }

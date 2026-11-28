@@ -6,4 +6,5 @@ return {
   description = "The directory protocol: logins, records, roles (the domain client library)",
   depends = { net = ">=0.1.0-0" },
   optional = true,
+  category = "Admin",
 }

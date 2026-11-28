@@ -6,4 +6,5 @@ return {
   description = "Instant messages between computers: the protocol",
   depends = { net = ">=0.1.0-0" },
   optional = true,
+  category = "Communication",
 }

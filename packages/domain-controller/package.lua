@@ -12,4 +12,5 @@ return {
   -- from 0.4 and older have `domain` (a dependency back then; its services idle on the
   -- controller), and `domain-tools` brings dsa, which 0.4 had in `domain`.
   companions = { "mail-server", "alerts-hub", "domain", "domain-tools" },
+  category = "Admin",
 }

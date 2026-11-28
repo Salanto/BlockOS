@@ -12,4 +12,5 @@ return {
     { name = "alerts-admins", default = "installer",
       description = "May add, change and test alert channels (Discord, mail, ...)." },
   },
+  category = "Admin",
 }

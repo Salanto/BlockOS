@@ -6,4 +6,5 @@ return {
   description = "Alert hub: sends alerts to Discord, webhooks, mail and other computers",
   depends = { ["alerts-protocol"] = ">=0.1.0-0" },
   optional = true,
+  category = "Admin",
 }

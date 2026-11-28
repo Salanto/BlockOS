@@ -251,8 +251,12 @@ minutes marks the service `failed`. `condition` returning false marks it `n/a`.
 - Choose colours only through `ui` theme roles; basic devices get a greyscale theme.
 - Every screen must work with the keyboard alone; mouse input is optional.
 - Lay out from `term.getSize()`; never assume 51x19 (turtles are 39x13).
-- One session code path: advanced devices get a nested multishell and basic ones a plain
-  shell; logout drops the whole session, including tabs.
+- One session code path: with the optional `desktop` package every device gets the desktop
+  (top bar with Apps, tabs, notices and clock; Home; each app in its own window; Ctrl
+  shortcuts, mouse optional). Without it, advanced devices get a nested multishell and basic
+  ones a plain shell. Logout drops the whole session, including tabs. A desktop crash falls
+  back to the plain session. The desktop is the one place where usability beats "minimal":
+  it stays optional, and everything still works from the keyboard on a basic computer.
 - Turtle services only use read-only turtle functions (never move, dig or select). The one
   exception is `turtle-remote`: driving is its purpose, and it only acts on a logged-in domain
   user's request.
@@ -313,7 +317,8 @@ Peer liveness uses the local receive time, never the sender's clock.
 
 - A `.pkg` is `textutils.serialise({ manifest, files = { [path] = content } })`, compressed with
   `lz.lua` (LZ77-style, byte-oriented, "BLZ1" header; plain packages still decode).
-  `index.lua` lists `{ version, depends, optional, exclusive, kind, description, size, sum }`
+  `index.lua` lists `{ version, depends, optional, exclusive, kind, description, category,
+  apps, size, sum }`
   per package (size and sum of the
   compressed file). Installed files are not compressed. The installers need `lz.lua` before
   they can open `core.pkg`, so it ships next to them on install disks and in releases.
@@ -338,7 +343,11 @@ Peer liveness uses the local receive time, never the sender's clock.
   packages it takes over: installing it removes them, files it shares with them stay),
   `requires` (what it needs before setup, from `requirements.CHECKS`: `disk` makes
   `pkg install` wait for a floppy, `domain` warns; installs by computer roles skip the checks,
-  so the service must wait for them itself).
+  so the service must wait for them itself), `category` (groups it in Get apps: System,
+  Admin, Storage, Communication, Security, Turtles, Fun) and `apps` (`{ { command, title,
+  description, keep_open? } }`: what the launcher lists once installed; keep_open for
+  commands that only print). Both are kept in `packages.db` and the indexes. Every package
+  with something to open declares its apps, so nobody needs to know a command's name.
 - **Storage housekeeping:** `blockos status` shows where disk space goes; `blockos cleanup`
   deletes the previous version (no rollback afterwards) and the old log. Boot finishes or
   removes interrupted `.tmp` writes in `/etc/blockos`. The domain controller saves only
@@ -394,6 +403,13 @@ Peer liveness uses the local receive time, never the sender's clock.
   for a craft when a watched item with a recipe is low and carries missing ingredients). Later: crafting, AE2 and courier modules.
 - **Then:** roaming profiles, mail. More storage sources (e.g. an ME/RS bridge) as packages
   adding `lib/storage_sources/<kind>.lua`.
+- **Desktop (usability: see what you can use, what time it is, what is open):** stage 1
+  (built): `desktop` package with the top bar, Home, tabs per app, the `apps` launcher with
+  Get apps (point and click install from the package server), apps declared in manifests.
+  Next: a Network app (only the devices on the network: name, kind, online, distance and
+  direction with GPS; never what is installed where), the inventory in dsa (packages,
+  services, roles per computer, "which computers have X"), movable windows, notification
+  banners and a lock screen, themes and a roaming dock.
 - **Later:** uninstall of BlockOS itself, local IPC via custom events, tab completion,
   pocket computer support.
 

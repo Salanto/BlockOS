@@ -6,4 +6,5 @@ return {
   description = "Logistics for a player's computer: the tools and boards",
   depends = { ["logistics-tools"] = ">=0.1.0-0", ["logistics-display"] = ">=0.1.0-0" },
   optional = true,
+  category = "Storage",
 }

@@ -84,12 +84,32 @@ return function(t)
     local session = import("session")
     local ran = nil
     local fake_shell_api = { run = function(program) ran = program end }
-    session.default_shell(fake_shell_api)()
+    -- Without the desktop (switched off here; the test loader finds every package).
+    settings.set("blockos.desktop.enabled", false)
+    local ok, err = pcall(session.default_shell(fake_shell_api))
+    settings.unset("blockos.desktop.enabled")
+    t.ok(ok, tostring(err))
     if term.isColour() then
       t.eq(ran, "/rom/programs/advanced/multishell.lua")
     else
       t.eq(ran, "/rom/programs/shell.lua")
     end
+  end)
+
+  t.it("with the desktop package every device gets the desktop", function()
+    local import = t.fresh_import()
+    local session = import("session")
+    local desktop = import("desktop")
+    local got = nil
+    desktop.run = function(_, apps) got = apps end
+    local ran = nil
+    session.default_shell({ run = function(program) ran = program end })({ "mail" })
+    t.eq(got and got[1], "mail", "the desktop got the user's apps")
+    t.eq(ran, nil, "no multishell or plain shell")
+
+    desktop.run = function() error("broken") end
+    session.default_shell({ run = function(program) ran = program end })({ "mail" })
+    t.ok(ran, "a broken desktop falls back to the plain session")
   end)
 
   -- A stand-in for the domain package's login provider.

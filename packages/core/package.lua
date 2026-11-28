@@ -8,4 +8,9 @@ return {
   -- Only needed to build install media (the installers read them straight from
   -- the package), so they are not installed into /blockos.
   media_only = { "blockos/installer/", "blockos/loader.lua" },
+  category = "System",
+  apps = {
+    { command = "blockos status", title = "This computer", keep_open = true,
+      description = "Version, disk use, services and notices" },
+  },
 }

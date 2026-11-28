@@ -129,8 +129,10 @@ for _, name in ipairs(fs.list(fs.combine(repo_dir, "packages"))) do
     optional = bundle.manifest.optional or nil,
     exclusive = bundle.manifest.exclusive or nil,
     kind = bundle.manifest.kind,
-    -- shown when choosing packages (dsa's computer roles)
+    -- shown when choosing packages (dsa's computer roles, the apps launcher)
     description = bundle.manifest.description,
+    category = bundle.manifest.category,
+    apps = bundle.manifest.apps,
     size = #raw,
     sum = pkg.checksum(raw),
   }

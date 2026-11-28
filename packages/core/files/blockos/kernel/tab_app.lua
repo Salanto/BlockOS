@@ -5,6 +5,7 @@
 --   r          refresh        q                         quit
 --   Delete     the tab's "d" action; other letters run the tab's actions
 --   ?          every key of the tab (the footer shows "? More" when they do not fit)
+--   Enter      the tab's "enter" action (also a click on the selected row)
 --
 -- A tab is { title, load() -> rows | nil, err, describe(row) -> text, role?(row),
 -- hints = { { key, label }... }, keys = { [char] = function(row, app) }, rowless? = {
@@ -176,6 +177,8 @@ function tab_app.run(spec)
         switch(app.tab % #tabs + 1)
       elseif a == keys.delete then
         act("d")
+      elseif a == keys.enter or a == keys.numPadEnter then
+        act("enter")
       else
         ui.list_key(app.list, a, #app.rows, bottom - top + 1)
       end
@@ -183,7 +186,12 @@ function tab_app.run(spec)
       local top, bottom = list_rows()
       local index = app.list.scroll + (c - top) + 1
       if c >= top and c <= bottom and app.rows[index] then
-        app.list.selected = index
+        -- A click selects; a click on the selected row opens it, like Enter.
+        if app.list.selected == index then
+          act("enter")
+        else
+          app.list.selected = index
+        end
       end
     end
   end

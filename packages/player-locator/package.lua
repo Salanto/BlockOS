@@ -6,4 +6,5 @@ return {
   description = "Says where players are, from an Advanced Peripherals Player Detector",
   depends = { ["players-protocol"] = ">=0.1.0-0" },
   optional = true,
+  category = "Turtles",
 }

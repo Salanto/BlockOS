@@ -6,4 +6,5 @@ return {
   description = "Where players are: the protocol (player-locator answers it)",
   depends = { net = ">=0.1.0-0" },
   optional = true,
+  category = "Turtles",
 }
