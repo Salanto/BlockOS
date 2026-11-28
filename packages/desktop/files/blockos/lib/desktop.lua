@@ -7,8 +7,9 @@
 -- maximise, - minimises, x closes. Pinned apps are icons on the wallpaper (Meadow by
 -- default, drawn at 2x3 blocks per cell). New notices pop up as toasts above the tray.
 --
--- The keyboard does everything too (basic computers have no mouse; their windows
--- fill the screen); desktop.SHORTCUTS lists the keys, and Start shows them:
+-- On a computer's own screen windows open maximised (too small to overlap well); on
+-- monitors they cascade. The keyboard does everything too (basic computers have no
+-- mouse); desktop.SHORTCUTS lists the keys, and Start shows them:
 --   Ctrl+Space  Start          Ctrl+Tab  next window      Ctrl+W  close
 --   Ctrl+Enter  new Terminal   Ctrl+M    minimise         Ctrl+Up maximise
 --   Ctrl+N      notices, clock Ctrl+E    window menu (Move and Size with the arrows)
@@ -73,6 +74,9 @@ config.define(desktop.WALLPAPER_SETTING, {
   roams = true,
 })
 
+--- Screens narrower than this open new windows maximised (a computer is 51 wide).
+desktop.WINDOWED_MIN_WIDTH = 60
+
 local SHELL_PROGRAM = "/rom/programs/shell.lua"
 local TICK_SECONDS = 1
 local DOUBLE_CLICK_SECONDS = 0.8
@@ -122,6 +126,14 @@ function desktop.open(command, title, keep_open)
   end
   running.open(command, title, keep_open)
   return true
+end
+
+--- Is this terminal the inside of a desktop window? Full-screen tools then leave out
+-- their own header: the window's title bar already says what they are.
+-- @tparam table terminal e.g. term.current()
+-- @treturn boolean
+function desktop.owns(terminal)
+  return running ~= nil and running.owns(terminal)
 end
 
 --- Pop up a toast on the desktop (e.g. an app that stopped).
@@ -208,7 +220,9 @@ function desktop.run(parent_shell, start_apps)
   local native = term.current()
   local width, height = native.getSize()
   local screen = window.create(native, 1, 1, width, height, true)
-  local is_small = not device.is_advanced() or width < 40
+  -- A computer's own screen (51x19) is too small for overlapping windows: apps there
+  -- open maximised (+ still makes them smaller). Big screens (monitors) get windows.
+  local is_small = not device.is_advanced() or width < desktop.WINDOWED_MIN_WIDTH
   local state = wm.new(width, height - 1, is_small)
   local toast_state = toasts.new()
   local api = {}
@@ -549,6 +563,16 @@ function desktop.run(parent_shell, start_apps)
     end)
     win.is_title_fixed = command ~= nil
     win.title = title -- the shell may have renamed it while starting
+  end
+
+  --- Is a terminal the inside of one of our windows?
+  function api.owns(terminal)
+    for _, win in ipairs(state.order) do
+      if win.content == terminal or win.terminal == terminal then
+        return true
+      end
+    end
+    return false
   end
 
   --- Pop up a toast.

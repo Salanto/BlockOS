@@ -63,20 +63,28 @@ function tab_app.run(spec)
     return field
   end
 
+  -- Inside a desktop window the title bar already names the tool: no header of our own,
+  -- so the tabs move up and the list gets the row.
+  local has_desktop, desktop = pcall(import, "desktop")
+  local has_header = not (has_desktop and desktop.owns and desktop.owns(term.current()))
+  local tabs_y = has_header and 2 or 1
+
   local function list_rows()
     local _, height = ui.size()
-    return 3, height - 2
+    return tabs_y + 1, height - 2
   end
 
   local function draw()
     local _, height = ui.size()
     ui.clear()
-    ui.header(1, tostring(value(spec.title)), value(spec.right))
+    if has_header then
+      ui.header(1, tostring(value(spec.title)), value(spec.right))
+    end
     local titles = {}
     for index, tab in ipairs(tabs) do
       titles[index] = tab.title
     end
-    ui.tabs(2, titles, app.tab)
+    ui.tabs(tabs_y, titles, app.tab)
     local tab = tabs[app.tab]
     local lines, roles = {}, {}
     for index, row in ipairs(app.rows) do

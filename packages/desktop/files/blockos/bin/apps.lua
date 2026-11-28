@@ -63,7 +63,16 @@ end
 local function apps_tab()
   return {
     title = "Apps",
-    load = function() return app_catalog.installed_apps(pkg.installed()) end,
+    load = function()
+      -- Everything but this launcher itself.
+      local apps = {}
+      for _, app in ipairs(app_catalog.installed_apps(pkg.installed())) do
+        if app.command ~= "apps" then
+          apps[#apps + 1] = app
+        end
+      end
+      return apps
+    end,
     describe = function(app)
       return ui.pad(app.title, TITLE_WIDTH) .. " " .. (app.description or "")
     end,
