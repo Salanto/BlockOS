@@ -14,6 +14,8 @@ local function fail(message)
 end
 
 logistics_tool.NO_STORAGE_SHORT = "No storage found: right-click each wired modem"
+--- Shown while no node has reported to the controller yet.
+logistics_tool.NO_NODES_SHORT = "No nodes yet: install logistics-node by chests"
 
 logistics_tool.DEFAULT_REQUEST = 64
 
@@ -56,6 +58,7 @@ end
 
 -- Short local names inside the tool.
 local NO_STORAGE_SHORT = logistics_tool.NO_STORAGE_SHORT
+local NO_NODES_SHORT = logistics_tool.NO_NODES_SHORT
 local DEFAULT_REQUEST = logistics_tool.DEFAULT_REQUEST
 local describe_alert = logistics_tool.describe_alert
 local alert_role = logistics_tool.alert_role
@@ -126,7 +129,9 @@ function logistics_tool.run(connection)
     title = "Overview",
     load = function()
       local data, err = connection.call("status")
-      if data and data.sources == 0 then
+      if data and data.nodes == 0 then
+        set_message(NO_NODES_SHORT, "warn")
+      elseif data and data.sources == 0 then
         set_message(NO_STORAGE_SHORT, "warn")
       end
       return data and data.rows, err
