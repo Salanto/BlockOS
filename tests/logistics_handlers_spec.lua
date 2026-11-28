@@ -200,6 +200,17 @@ return function(t)
     t.eq(rows[1].label, "Gold Ingot")
   end)
 
+  t.it("watching and unwatching show in the status at once", function()
+    local _, handlers = new_hub()
+    local ctx = { sender = 3 }
+    t.ok(handlers.watch(ctx, { item = "minecraft:gold_ingot", limit = 10 }))
+    local rows = handlers.status(ctx).rows
+    t.eq(#rows, 1, "no node report needed")
+    t.eq(rows[1].is_low, true)
+    t.ok(handlers.unwatch(ctx, { item = "minecraft:gold_ingot" }))
+    t.eq(#handlers.status(ctx).rows, 0)
+  end)
+
   t.it("nodes are listed, go stale and can be forgotten", function()
     local import = t.fresh_import()
     local hub_module = import("logistics_hub")
