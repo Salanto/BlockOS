@@ -214,7 +214,10 @@ function desktop.run(parent_shell, start_apps)
           win.content.setVisible(false)
         else
           draw_frame(win, win == focused)
-          win.content.setVisible(true) -- copies its buffer into the screen
+          -- Copy its buffer into the screen. setVisible(true) alone does nothing for the
+          -- window in front (already visible), which the wallpaper just painted over.
+          win.content.setVisible(true)
+          win.content.redraw()
           win.content.setVisible(win == focused and menu == nil)
         end
       end
@@ -802,8 +805,11 @@ function desktop.run(parent_shell, start_apps)
 
   -- The loop ------------------------------------------------------------------
 
+  local started = os.epoch("utc")
   running = api
   term.redirect(screen)
+  -- Something on screen at once; the apps list and the profile's apps follow.
+  redraw()
   load_apps()
   check_notices(true)
   for _, app in ipairs(start_apps or {}) do
@@ -811,6 +817,9 @@ function desktop.run(parent_shell, start_apps)
       api.open(app, app)
     end
   end
+  needs_redraw = true
+  import("log").info("desktop", "ready in %d ms (%d apps opened)", os.epoch("utc") - started,
+    #state.order)
   local tick_timer = os.startTimer(TICK_SECONDS)
   local ok, err = pcall(function()
     while true do
