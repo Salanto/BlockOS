@@ -126,8 +126,8 @@ function icons.label_for(app)
   return ui.fit(app.short_title or app.title or "?", icons.CELL_WIDTH - 1)
 end
 
--- Relative luminance of a colour on this terminal (its real palette).
-local function luminance(colour)
+--- Relative luminance of a colour on this terminal (its real palette), 0 .. 1.
+function icons.luminance(colour)
   local r, g, b = term.getPaletteColour(colour)
   local function channel(c)
     return c <= 0.03928 and c / 12.92 or ((c + 0.055) / 1.055) ^ 2.4
@@ -140,9 +140,9 @@ end
 -- @treturn string a theme role ("icon_ink" black or "icon_paper" white)
 function icons.text_role_on(background)
   local theme = ui.theme()
-  local back = luminance(background)
+  local back = icons.luminance(background)
   local function contrast(role)
-    local front = luminance(theme[role])
+    local front = icons.luminance(theme[role])
     local light, dark = math.max(front, back), math.min(front, back)
     return (light + 0.05) / (dark + 0.05)
   end

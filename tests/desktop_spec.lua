@@ -341,7 +341,11 @@ return function(t)
       3, "the check sees three colours in one cell")
     t.eq(icons.label_for({ title = "This computer", short_title = "Computer" }), "Computer")
     t.eq(icons.text_role_on(colours.blue), "icon_paper", "white text on the blue sky")
-    t.eq(icons.text_role_on(colours.lime), "icon_ink", "black text on the bright hill")
+    local r, g, b = term.getPaletteColour(colours.lime)
+    t.eq(icons.text_role_on(colours.lime), "icon_ink", string.format(
+      "black text on the bright hill (lime %s %s %s, L lime %.3f black %.3f white %.3f)",
+      tostring(r), tostring(g), tostring(b), icons.luminance(colours.lime),
+      icons.luminance(colours.black), icons.luminance(colours.white)))
     local items = icons.layout({ { title = "Terminal" } }, 51, 18)
     icons.paint(canvas, items)
     t.eq(pixels.get(canvas, (items[1].x + 2) * 2, (items[1].y - 1) * 3),
