@@ -9,12 +9,15 @@
 --
 -- Wire (protocol "blockos.manage.shell", wire events):
 --   target -> viewer  "frame"  { session, lines = { { y, text, fg, bg } }, x, y, blink }
---                     "closed" { session, reason }
+--                     "closed" { session, reason } (also the answer to a ping for a
+--                              session it does not have, e.g. after a restart)
+--                     "pong"   { session }     (the answer to a ping)
 --   viewer -> target  "input"  { session, event = { name, ... } }
 --                     "ping"   { session }     (keeps the session alive)
 --                     "close"  { session }
 -- Sessions close when the shell exits, on "close", or after SESSION_TIMEOUT seconds
--- without input or ping.
+-- without input or ping. The viewer leaves when it hears nothing for VIEWER_TIMEOUT
+-- seconds from a target that answered pings before (the target is down).
 -- @module remote_shell
 
 local wire = import("wire")
@@ -24,6 +27,8 @@ local remote_shell = {}
 remote_shell.PROTOCOL = "blockos.manage.shell"
 remote_shell.SESSION_TIMEOUT = 60
 remote_shell.PING_SECONDS = 10
+--- Seconds of silence after which a viewer gives up on a target that answers pings.
+remote_shell.VIEWER_TIMEOUT = 25
 remote_shell.MAX_SESSIONS = 2
 remote_shell.SHELL_PROGRAM = "/rom/programs/shell.lua"
 
@@ -172,12 +177,20 @@ function remote_shell.server(program)
     if event == "rednet_message" and protocol == remote_shell.PROTOCOL then
       local parsed = wire.parse(message, "event", remote_shell.SCHEMA)
       local session = parsed and sessions[parsed.data.session]
+      if parsed and not session and parsed.topic == "ping" then
+        -- A session this computer does not have: it restarted (or timed the viewer out).
+        remote_shell.env.send(sender, wire.event("closed", { session = parsed.data.session,
+          reason = "the session is gone (the computer restarted)" }))
+        return
+      end
       if not session or session.viewer ~= sender then
         return
       end
       session.seen = remote_shell.env.clock()
       if parsed.topic == "close" then
         close(session, "closed by the viewer")
+      elseif parsed.topic == "ping" then
+        send(session, "pong", {})
       elseif parsed.topic == "input" and type(parsed.data.event) == "table"
         and INPUT_EVENTS[parsed.data.event[1]] then
         resume(session, table.unpack(parsed.data.event))
