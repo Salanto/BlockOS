@@ -153,6 +153,16 @@ function logistics_handlers.new(hub)
     return result
   end
 
+  -- A change to what is watched: the levels are worked out again at once, so the
+  -- Overview, lamps and alerts follow now instead of after the next node report.
+  local function level_change(ctx, apply)
+    local result, err = admin_change(ctx, apply)
+    if result then
+      hub.check_levels()
+    end
+    return result, err
+  end
+
   -- Reading --------------------------------------------------------------
 
   handlers.status = user_op(function()
@@ -218,7 +228,7 @@ function logistics_handlers.new(hub)
   end
 
   handlers.watch = with_args(ARGS.watch, function(ctx, args)
-    return admin_change(ctx, function()
+    return level_change(ctx, function()
       local existing = hub.config.watches[args.item] or {}
       local found = hub.totals()[args.item]
       local watch, err = logistics.clean_watch({
@@ -236,7 +246,7 @@ function logistics_handlers.new(hub)
   end)
 
   handlers.unwatch = with_args(ARGS.item, function(ctx, args)
-    return admin_change(ctx, function()
+    return level_change(ctx, function()
       if not hub.config.watches[args.item] then
         return nil, "that item is not watched"
       end
@@ -246,7 +256,7 @@ function logistics_handlers.new(hub)
   end)
 
   handlers.watch_all = with_args(ARGS.watch_all, function(ctx, args)
-    return admin_change(ctx, function()
+    return level_change(ctx, function()
       local added = logistics.watch_from_contents(hub.config, hub.totals(), args.share)
       return { added = added }
     end)
