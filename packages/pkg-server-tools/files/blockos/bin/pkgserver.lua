@@ -4,15 +4,48 @@
 --   pkgserver import --disk | --tag <tag> | --latest
 --   pkgserver allow <name> <group...>     restrict a package to groups
 --   pkgserver public <name>               make a package public again
+--   pkgserver storage [computer|disks]    where packages go first (disks: moved off
+--                                         the computer whenever a disk has room)
 local args = { ... }
 local ui = blockos.ui
 local pkg = blockos.pkg
+local config = import("config")
 local repo = import("repo")
 
 local function print_usage()
   print("Usage: pkgserver status")
   print("       pkgserver import --disk | --tag <tag> | --latest")
   print("       pkgserver allow <name> <group...> | public <name>")
+  print("       pkgserver storage [computer|disks]")
+end
+
+-- Move what can go to disks now and say what is left to fix.
+local function check_storage()
+  local moved, problem = repo.check_storage()
+  if moved > 0 then
+    ui.print("Moved " .. moved .. " package(s) from the computer to disks.", "ok")
+  end
+  if problem then
+    ui.print(problem, "warn")
+  end
+end
+
+local function show_storage()
+  if repo.prefers_disks() then
+    print("Packages go to disks first, the computer only when every disk is full.")
+  else
+    print("Packages go to the computer first, disks when it is full.")
+  end
+end
+
+local function set_storage(choice)
+  if not repo.STORAGE_CHOICES[choice] then
+    print_usage()
+    return
+  end
+  config.set(repo.STORAGE_SETTING, choice)
+  show_storage()
+  check_storage()
 end
 
 local function is_admin()
@@ -68,9 +101,12 @@ end
 
 local function show_status()
   local drives = {}
+  local computer = repo.computer_root()
   for _, root in ipairs(repo.roots()) do
-    drives[#drives + 1] = { root = root, free = fs.getFreeSpace(root) .. " bytes" }
+    local label = root == computer and root .. " (computer)" or root
+    drives[#drives + 1] = { root = label, free = repo.free(root) .. " bytes" }
   end
+  show_storage()
   ui.title("Drives")
   ui.table({ { title = "DRIVE", key = "root" }, { title = "FREE", key = "free" } }, drives)
 
@@ -95,6 +131,10 @@ local function show_status()
     { title = "ACCESS", key = "access" },
   }, packages, function(row) return row.access == "public" and "text" or "warn" end)
   warn_unknown_groups(rules)
+  local problem = repo.storage_problem()
+  if problem then
+    ui.print(problem, "warn")
+  end
 end
 
 local function import_packages(flag, tag)
@@ -138,11 +178,14 @@ local function import_packages(flag, tag)
       ui.print(bundle.manifest.name .. ": " .. store_error, "error")
     end
   end
+  check_storage()
 end
 
 local command = args[1]
 if command == "status" or command == nil then
   show_status()
+elseif command == "storage" and args[2] == nil then
+  show_storage()
 elseif not is_admin() then
   return
 elseif command == "import" then
@@ -152,6 +195,8 @@ elseif command == "allow" and args[3] then
 elseif command == "public" and args[2] then
   repo.set_rule(args[2], nil)
   ui.print(args[2] .. " is now public.", "ok")
+elseif command == "storage" then
+  set_storage(args[2])
 else
   print_usage()
 end

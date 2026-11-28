@@ -317,8 +317,11 @@ Peer liveness uses the local receive time, never the sender's clock.
 - Sources (`pkg.disk_source`, `pkg.github_source`, `pkg_remote.source`) share one interface:
   `describe()`, `index()`, `fetch(name)`.
 - Package server (`pkg-server`): stores packages in `<drive>/blockos-repo/` across every mounted
-  drive (wired-modem drives included) plus the local disk; `pkgserver allow <name> <group...>`
-  restricts a package. Every `pkg` command (including `pkg update`, which replaced `update`;
+  drive (wired-modem drives included) plus the local disk, the computer first unless
+  `blockos.pkg_server.storage = "disks"` (`pkgserver storage disks`: disks first, the service
+  moves packages off the computer whenever a disk has room and keeps a `pkg_server` warn notice
+  while it cannot); `pkgserver allow <name> <group...>` restricts a package. Every `pkg`
+  command (including `pkg update`, which replaced `update`;
   `update` stays as an alias) uses a package server when one is found: `--server[=name]`, else
   the `blockos.pkg.server` setting, the domain's `pkg` service record, then `rednet.lookup` of
   `blockos.pkg` (the server hosts it, for computers without a domain). Otherwise GitHub;

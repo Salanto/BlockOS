@@ -7,11 +7,18 @@
 -- listing packages never has to read whole packages. A drive that disappears just
 -- makes its packages unavailable.
 --
+-- With `blockos.pkg_server.storage` set to "disks" the order turns around: disks first,
+-- the computer only when every disk is full. Packages that had to stay on the computer
+-- move to a disk as soon as one has room (repo.check_storage), and until then a
+-- warning notice says so.
+--
 -- Access rules (/etc/blockos/pkg-server): { [name] = { groups = { ... } } }.
 -- Packages without a rule are public.
 -- @module repo
 
+local config = import("config")
 local fsx = import("fsx")
+local notices = import("notices")
 local paths = import("paths")
 local pkg = import("pkg")
 local rpc = import("rpc")
@@ -21,32 +28,101 @@ local repo = {}
 local REPO_DIR = "blockos-repo"
 local ADMINS = rpc.DOMAIN_ADMINS
 
-local root_override = nil
+--- Room asked for beyond a package and its metadata (writes are atomic: old and new
+-- copy exist briefly).
+local SPARE_BYTES = 1024
+
+--- Setting: where packages go first ("computer" or "disks").
+repo.STORAGE_SETTING = "blockos.pkg_server.storage"
+repo.STORAGE_CHOICES = { computer = true, disks = true }
+--- Notice key for storage warnings.
+repo.NOTICE_KEY = "pkg_server"
+
+config.define(repo.STORAGE_SETTING, {
+  description = "Where the package server keeps packages first: computer (disks when it "
+    .. "is full) or disks (the computer only when every disk is full).",
+  default = "computer",
+  type = "string",
+})
+
+--- Hardware access (tests replace these).
+repo.env = {
+  free = nil, -- optional function(root) -> bytes (tests fake full disks)
+}
+
+local root_override = nil -- { disks = { ... }, computer = path|nil } (tests)
 local scan_cache, scan_at, scan_roots = nil, nil, nil -- the last scan (see repo.scan)
 
 --- Use these directories instead of the mounted drives (tests).
--- @tparam {string...}|nil roots
-function repo.set_roots(roots)
-  root_override = roots
+-- @tparam {string...}|nil disks Stand-ins for disk drives; nil uses the real ones.
+-- @tparam[opt] string computer Stand-in for the computer's own disk.
+function repo.set_roots(disks, computer)
+  root_override = disks and { disks = disks, computer = computer } or nil
   scan_cache = nil
 end
 
---- Directories packages are stored under, in the order they are filled: this
--- computer, then every disk.
--- @treturn {string...}
-function repo.roots()
+--- Are disks preferred over the computer?
+-- @treturn boolean
+function repo.prefers_disks()
+  return config.get_system(repo.STORAGE_SETTING) == "disks"
+end
+
+--- The computer's own place (the folder above its blockos-repo).
+-- @treturn string|nil
+function repo.computer_root()
   if root_override then
-    return root_override
+    return root_override.computer
   end
+  return "/" .. fs.combine(paths.top("var"), "")
+end
+
+--- The disks in attached drives right now, sorted.
+-- @treturn {string...}
+function repo.disk_roots()
   local roots = {}
-  local store = import("diskstore").open(REPO_DIR, {
-    computer = "first",
-    computer_path = fs.combine(paths.top("var"), REPO_DIR),
-  })
-  for _, place in ipairs(store.places()) do
+  if root_override then
+    for _, root in ipairs(root_override.disks) do
+      if fs.exists(root) then
+        roots[#roots + 1] = root
+      end
+    end
+    return roots
+  end
+  for _, place in ipairs(import("diskstore").open(REPO_DIR).places()) do
     roots[#roots + 1] = "/" .. fs.getDir(place) -- the folder's parent: <root>/blockos-repo
   end
   return roots
+end
+
+--- Directories packages are stored under, in the order they are filled: this
+-- computer, then every disk (or the other way round when disks are preferred).
+-- @treturn {string...}
+function repo.roots()
+  local roots = repo.disk_roots()
+  local computer = repo.computer_root()
+  if not computer then
+    return roots
+  end
+  if repo.prefers_disks() then
+    roots[#roots + 1] = computer
+  else
+    table.insert(roots, 1, computer)
+  end
+  return roots
+end
+
+--- Free bytes at a place (the nearest folder that exists).
+-- @tparam string root
+-- @treturn number
+function repo.free(root)
+  if repo.env.free then
+    return repo.env.free(root)
+  end
+  local existing = fs.combine(root, "")
+  while existing ~= "" and not fs.exists(existing) do
+    existing = fs.getDir(existing)
+  end
+  return fs.getFreeSpace(existing == "" and "/" or existing)
 end
 
 local function repo_dir(root)
@@ -69,8 +145,6 @@ local function copy_scan(found)
   return copy
 end
 
---- All stored packages.
--- @treturn table { [name] = { root, version, size, sum, depends, optional, exclusive } }
 -- The drives present right now, as one text (to notice a floppy taken out or put in).
 local function roots_now()
   local present = {}
@@ -82,6 +156,8 @@ local function roots_now()
   return table.concat(present, "|")
 end
 
+--- All stored packages.
+-- @treturn table { [name] = { root, version, size, sum, depends, optional, exclusive } }
 function repo.scan()
   local roots = roots_now()
   if scan_cache and roots == scan_roots and os.clock() - scan_at < repo.SCAN_SECONDS then
@@ -106,22 +182,25 @@ function repo.scan()
   return copy_scan(found)
 end
 
-local function remove_everywhere(name)
-  for _, root in ipairs(repo.roots()) do
-    for _, extension in ipairs({ ".pkg", ".meta" }) do
-      local path = fs.combine(repo_dir(root), name .. extension)
-      if fs.exists(path) then
-        fs.delete(path)
-      end
+local function remove_copy(root, name)
+  for _, extension in ipairs({ ".pkg", ".meta" }) do
+    local path = fs.combine(repo_dir(root), name .. extension)
+    if fs.exists(path) then
+      fs.delete(path)
     end
   end
 end
 
--- The first place (in fill order) with room for a package.
-local function first_root_with_room(needed)
+local function remove_everywhere(name)
   for _, root in ipairs(repo.roots()) do
-    local existing = fs.exists(root) and root or fs.getDir(root)
-    if fs.getFreeSpace(existing ~= "" and existing or "/") >= needed then
+    remove_copy(root, name)
+  end
+end
+
+-- The first place (in fill order) with room for a package, other than `skip`.
+local function first_root_with_room(needed, skip)
+  for _, root in ipairs(repo.roots()) do
+    if root ~= skip and repo.free(root) >= needed then
       return root
     end
   end
@@ -154,7 +233,7 @@ function repo.store(raw)
   local meta_text = textutils.serialise(meta)
   scan_cache = nil -- the next scan sees the new package
   remove_everywhere(manifest.name)
-  local root = first_root_with_room(#raw + #meta_text + 1024)
+  local root = first_root_with_room(#raw + #meta_text + SPARE_BYTES)
   if not root then
     return nil, "no room for " .. manifest.name .. ": add a disk drive with a floppy"
   end
@@ -172,6 +251,86 @@ function repo.read(name)
     return nil
   end
   return fsx.read_raw(fs.combine(repo_dir(meta.root), name .. ".pkg"))
+end
+
+------------------------------------------------------------------------------
+-- Preferring disks: moving packages off the computer
+------------------------------------------------------------------------------
+
+-- Copy one package from the computer to the first disk with room, then remove it from
+-- the computer (copy first: an interrupted move leaves two copies, never none).
+local function move_to_disk(computer, name)
+  local dir = repo_dir(computer)
+  local raw = fsx.read_raw(fs.combine(dir, name .. ".pkg"))
+  local meta_text = fsx.read_raw(fs.combine(dir, name .. ".meta"))
+  if not raw or not meta_text then
+    return false
+  end
+  local target = first_root_with_room(#raw + #meta_text + SPARE_BYTES, computer)
+  if not target then
+    return false
+  end
+  fsx.write(fs.combine(repo_dir(target), name .. ".pkg"), raw)
+  fsx.write(fs.combine(repo_dir(target), name .. ".meta"), meta_text)
+  remove_copy(computer, name)
+  return true
+end
+
+--- With disks preferred, move the packages kept on the computer to disks with room.
+-- @treturn number Packages moved.
+-- @treturn number Packages still on the computer (no disk had room).
+function repo.offload()
+  local computer = repo.computer_root()
+  if not computer or not repo.prefers_disks() or not fs.exists(repo_dir(computer)) then
+    return 0, 0
+  end
+  local found = repo.scan() -- disks come first, so a disk copy wins over the computer's
+  local moved, left = 0, 0
+  for _, file in ipairs(fs.list(repo_dir(computer))) do
+    local name = file:match("^(.-)%.meta$")
+    if name and found[name] and found[name].root ~= computer then
+      remove_copy(computer, name) -- left over from an interrupted move
+    elseif name and move_to_disk(computer, name) then
+      moved = moved + 1
+    elseif name then
+      left = left + 1
+    end
+  end
+  scan_cache = nil
+  return moved, left
+end
+
+--- What is wrong with where packages are kept, if anything (disks preferred only).
+-- @treturn string|nil
+function repo.storage_problem()
+  if not repo.prefers_disks() then
+    return nil
+  end
+  local computer = repo.computer_root()
+  local on_computer = 0
+  for _, meta in pairs(repo.scan()) do
+    if meta.root == computer then
+      on_computer = on_computer + 1
+    end
+  end
+  if #repo.disk_roots() == 0 then
+    return "Package server: no floppy in a disk drive, packages are kept on the computer"
+  end
+  if on_computer > 0 then
+    return "Package server: disks are full, " .. on_computer
+      .. " package(s) kept on the computer (add a floppy)"
+  end
+  return nil
+end
+
+--- Move what can go to disks and update the warning notice.
+-- @treturn number Packages moved.
+-- @treturn string|nil The problem left, if any.
+function repo.check_storage()
+  local moved = repo.offload()
+  local problem = repo.storage_problem()
+  notices.set(repo.NOTICE_KEY, problem, problem and "warn" or nil)
+  return moved, problem
 end
 
 ------------------------------------------------------------------------------
@@ -272,6 +431,7 @@ function repo.handlers()
     if not meta then
       return nil, store_error
     end
+    repo.check_storage() -- warn at once if it had to go on the computer
     return { name = meta.name, version = meta.version }
   end)
 
