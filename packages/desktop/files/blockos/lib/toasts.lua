@@ -1,12 +1,15 @@
---- Notification toasts: a notice that appears slides in above the tray for a few
--- seconds (newest at the bottom). A click dismisses one.
+--- Notification toasts: a notice that appears pops up above the tray (newest at the
+-- bottom). Messages stay long enough to read (longer for longer text); problems stay
+-- until dismissed. A click (or Ctrl+N, which also lists every notice) dismisses one.
 -- @module toasts
 
 local ui = import("ui")
 
 local toasts = {}
 
-toasts.SECONDS = 6
+toasts.SECONDS = 8
+--- Extra seconds per 10 characters of text.
+toasts.SECONDS_PER_10_CHARS = 1
 toasts.MAX = 3
 local MIN_WIDTH = 20
 local HEIGHT = 2
@@ -16,13 +19,25 @@ function toasts.new()
   return { items = {} }
 end
 
+--- How long a toast stays (problems: until dismissed).
+-- @tparam string text
+-- @tparam[opt] string level
+-- @treturn number seconds
+function toasts.duration(text, level)
+  if level then
+    return math.huge
+  end
+  return toasts.SECONDS + math.floor(#text / 10) * toasts.SECONDS_PER_10_CHARS
+end
+
 --- Show a toast.
 -- @tparam table state
 -- @tparam string text
 -- @tparam number now os.clock()
 -- @tparam[opt] string level "warn" or "error" for a problem
 function toasts.push(state, text, now, level)
-  table.insert(state.items, { text = text, level = level, until_time = now + toasts.SECONDS })
+  table.insert(state.items, { text = text, level = level,
+    until_time = now + toasts.duration(text, level) })
   while #state.items > toasts.MAX do
     table.remove(state.items, 1)
   end
@@ -69,11 +84,21 @@ end
 -- @tparam {table...} boxes From toasts.layout.
 function toasts.draw(boxes)
   for _, box in ipairs(boxes) do
-    local title = box.item.level and " Needs attention" or " Notice"
-    ui.text_at(box.x, box.y, ui.pad(title, box.w), box.item.level and "warn" or "title", "panel")
+    local title = box.item.level and " ! Needs attention" or " Notice"
+    -- The x shows a click closes it.
+    ui.text_at(box.x, box.y, ui.pad(title, box.w - 2) .. "x ", "title", "panel")
     ui.text_at(box.x, box.y + 1, ui.pad(" " .. ui.fit(box.item.text, box.w - 2), box.w),
       "panel_text", "panel")
   end
+end
+
+--- Dismiss every toast (Ctrl+N: the notices list shows them all anyway).
+-- @tparam table state
+-- @treturn boolean Whether there were any.
+function toasts.clear(state)
+  local had_any = #state.items > 0
+  state.items = {}
+  return had_any
 end
 
 --- The toast at a point, removed (a click dismisses it).

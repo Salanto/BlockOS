@@ -1,17 +1,22 @@
 --- The desktop: a point-and-click session, a bit like Windows, on every device.
 --
 -- The taskbar on the bottom row has the Start button (your apps, a search, Get apps,
--- Log out), a button per open window and the tray (notices, clock). Apps run in
--- windows with a title bar: drag it to move, drag the bottom-right corner to resize,
--- double-click it (or the + button) to maximise, - minimises, x closes. Pinned apps are
--- icons on the desktop (double-click opens, right-click for more). New notices pop up
--- as toasts above the tray.
+-- notices, shortcuts, Log out), a button per open window and the tray (! problems,
+-- * messages, the clock). Apps run in windows with a title bar and a shadow: drag the
+-- title to move, drag the shadow's corner to resize, double-click the title (or +) to
+-- maximise, - minimises, x closes. Pinned apps are icons on the wallpaper (Meadow by
+-- default, drawn at 2x3 blocks per cell). New notices pop up as toasts above the tray.
 --
 -- The keyboard does everything too (basic computers have no mouse; their windows
--- fill the screen):
+-- fill the screen); desktop.SHORTCUTS lists the keys, and Start shows them:
 --   Ctrl+Space  Start          Ctrl+Tab  next window      Ctrl+W  close
 --   Ctrl+Enter  new Terminal   Ctrl+M    minimise         Ctrl+Up maximise
+--   Ctrl+N      notices, clock Ctrl+E    window menu (Move and Size with the arrows)
 --   Ctrl+D      show the desktop (arrows and Enter choose an icon)
+--
+-- Colours follow the accessible theme roles (contrast 4.5:1 or more), and no state is
+-- shown by colour alone: a pointer marks the focused window and the selected menu
+-- entry, "_" a minimised window.
 --
 -- Everything is drawn into one off-screen buffer and shown at once, so overlapping
 -- windows do not flicker. Programs see a multishell API (shell.openTab and bg open
@@ -23,9 +28,11 @@ local device = import("device")
 local icons = import("icons")
 local menus = import("menus")
 local notices = import("notices")
+local pixels = import("pixels")
 local taskbar = import("taskbar")
 local toasts = import("toasts")
 local ui = import("ui")
+local wallpaper = import("wallpaper")
 local wm = import("wm")
 
 local desktop = {}
@@ -33,6 +40,8 @@ local desktop = {}
 desktop.ENABLED_SETTING = "blockos.desktop.enabled"
 desktop.CLOCK_SETTING = "blockos.desktop.clock"
 desktop.PINNED_SETTING = "blockos.desktop.pinned"
+desktop.WALLPAPER_SETTING = "blockos.desktop.wallpaper"
+desktop.BIG_CLOCK_SETTING = "blockos.desktop.big_clock"
 
 config.define(desktop.ENABLED_SETTING, {
   description = "Use the desktop (taskbar, Start, windows) on this computer.",
@@ -51,10 +60,42 @@ config.define(desktop.PINNED_SETTING, {
   type = "table",
   roams = true,
 })
+config.define(desktop.BIG_CLOCK_SETTING, {
+  description = "Show a large clock at the top right of the desktop.",
+  default = true,
+  type = "boolean",
+  roams = true,
+})
+config.define(desktop.WALLPAPER_SETTING, {
+  description = "Desktop wallpaper: meadow (a green hill under a blue sky) or plain.",
+  default = "meadow",
+  type = "string",
+  roams = true,
+})
 
 local SHELL_PROGRAM = "/rom/programs/shell.lua"
 local TICK_SECONDS = 1
-local DOUBLE_CLICK_SECONDS = 0.5
+local DOUBLE_CLICK_SECONDS = 0.8
+local MODIFIER_KEYS = {
+  [keys.leftCtrl] = true, [keys.rightCtrl] = true,
+  [keys.leftShift] = true, [keys.rightShift] = true,
+  [keys.leftAlt] = true, [keys.rightAlt] = true,
+}
+
+--- Every shortcut, for the "Keyboard shortcuts" list in Start.
+desktop.SHORTCUTS = {
+  { "Ctrl+Space", "Start" },
+  { "Ctrl+Tab", "Next window" },
+  { "Ctrl+Enter", "New Terminal" },
+  { "Ctrl+N", "Notices and the clock" },
+  { "Ctrl+E", "Window menu (move, size)" },
+  { "Ctrl+W", "Close the window" },
+  { "Ctrl+M", "Minimise" },
+  { "Ctrl+Up", "Maximise or restore" },
+  { "Ctrl+D", "Show the desktop" },
+  { "Arrows, Enter", "Choose in menus" },
+  { "Backspace", "Close a menu" },
+}
 
 local running = nil -- the desktop of the current session (for desktop.open)
 
@@ -81,6 +122,57 @@ function desktop.open(command, title, keep_open)
   end
   running.open(command, title, keep_open)
   return true
+end
+
+--- Pop up a toast on the desktop (e.g. an app that stopped).
+-- @tparam string text
+-- @tparam[opt] string level "warn" or "error": stays until dismissed
+-- @treturn boolean false when no desktop is running.
+function desktop.notify(text, level)
+  if not running then
+    return false
+  end
+  running.notify(text, level)
+  return true
+end
+
+--- Where desktop_app.lua (the app runner) is installed (tests point it at the repository).
+-- @treturn string
+function desktop.runner_path()
+  return "/" .. fs.combine(import("paths").root(), "lib/desktop_app.lua")
+end
+
+--- A window title not used yet: "Terminal", then "Terminal 2"...
+-- @tparam string title
+-- @tparam {table...} windows
+-- @treturn string
+function desktop.unique_title(title, windows)
+  local used = {}
+  for _, win in ipairs(windows) do
+    used[win.title] = true
+  end
+  if not used[title] then
+    return title
+  end
+  local number = 2
+  while used[title .. " " .. number] do
+    number = number + 1
+  end
+  return title .. " " .. number
+end
+
+--- The hint on an empty desktop, for this device, cut at a word to fit.
+-- @tparam boolean has_mouse
+-- @tparam number width
+-- @treturn string
+function desktop.hint_text(has_mouse, width)
+  local text = has_mouse and "Start or Ctrl+Space: your apps. Right-click for more."
+    or "Ctrl+Space: Start. Ctrl+D: desktop. Ctrl+N: notices."
+  if #text <= width then
+    return text
+  end
+  local cut = text:sub(1, width):match("^(.*)%s") or text:sub(1, width)
+  return cut
 end
 
 --- The pinned apps among the installed ones, in the pinned order.
@@ -132,6 +224,9 @@ function desktop.run(parent_shell, start_apps)
   local known_notices = {}
   local needs_redraw = true
   local installed_apps = {}
+  local has_mouse = device.is_advanced()
+  local backdrop = nil -- { key, rows }: the rendered wallpaper for the current size
+  local key_mode = nil -- { win, kind = "move" | "size" }: arrows move or size a window
 
   local function user_name()
     return blockos and blockos.user and blockos.user.name or "?"
@@ -170,28 +265,143 @@ function desktop.run(parent_shell, start_apps)
 
   -- Drawing -----------------------------------------------------------------
 
+  -- Is a cell covered by a window below this one (whose colours we do not know)?
+  local function is_covered_below(win, x, y)
+    for _, other in ipairs(state.stack) do
+      if other == win then
+        return false
+      end
+      local is_inside = not other.is_minimised and x >= other.x and x < other.x + other.w
+        and y >= other.y and y < other.y + other.h
+      if is_inside then
+        return true
+      end
+    end
+    return false
+  end
+
+  -- Round a title bar corner: its outer dot (1 top-left, 2 top-right) shows the wallpaper
+  -- behind, the rest the title bar's colour. Skipped over another window.
+  local function round_corner(win, x, dot, role)
+    local canvas = backdrop and backdrop.canvas
+    if not canvas or is_covered_below(win, x, win.y) then
+      return
+    end
+    local colour = ui.theme()[role]
+    local dots = { colour, colour, colour, colour, colour, colour }
+    local dot_x = (x - 1) * 2 + (dot == 2 and 1 or 0)
+    dots[dot] = pixels.get(canvas, dot_x, (win.y - 1) * 3) or colour
+    local char, fg, bg = pixels.cell(dots)
+    term.setCursorPos(x, win.y)
+    term.blit(char, colours.toBlit(fg), colours.toBlit(bg))
+  end
+
   local function draw_frame(win, is_focused)
     local role, background = "window_inactive_text", "window_inactive"
+    local close_role, close_background = role, background
     if is_focused then
       role, background = "window_title_text", "window_title"
+      close_role, close_background = "window_close_text", "window_close"
     end
-    local room = win.w - #wm.BUTTONS * wm.BUTTON_WIDTH - 1
-    ui.text_at(win.x, win.y, ui.pad(" " .. ui.fit(win.title, room), win.w), role, background)
+    -- A pointer marks the window in front (not colour alone); a status shows key modes.
+    -- The first cell stays empty: it is a rounded corner.
+    local mark = is_focused and (ui.GLYPHS.pointer .. " ") or "  "
+    local title = win.status or win.title
+    local room = win.w - wm.buttons_width() - 3
+    ui.text_at(win.x, win.y, ui.pad(" " .. mark .. ui.fit(title, room), win.w), role,
+      background)
     ui.text_at(wm.button_x(win, "minimise"), win.y, " - ", role, background)
     ui.text_at(wm.button_x(win, "maximise"), win.y, win.is_maximised and " = " or " + ", role,
       background)
-    ui.text_at(wm.button_x(win, "close"), win.y, " x ", "window_title_text", "window_close")
+    ui.text_at(wm.button_x(win, "close"), win.y, " x ", close_role, close_background)
+    round_corner(win, win.x, 1, background)
+    round_corner(win, win.x + win.w - 1, 2, close_background)
+  end
+
+  local function big_clock_text()
+    if config.get(desktop.BIG_CLOCK_SETTING) == false then
+      return ""
+    end
+    local is_real = config.get(desktop.CLOCK_SETTING) == "real"
+    return textutils.formatTime(is_real and os.time("local") or os.time(), true)
+  end
+
+  -- The wallpaper, the icon pictures and the large clock, painted in dots once and kept
+  -- until one of them changes (the clock: once a minute).
+  local function backdrop_canvas()
+    local name = config.get(desktop.WALLPAPER_SETTING) or "meadow"
+    local clock = big_clock_text()
+    local titles = {}
+    for _, item in ipairs(icon_items) do
+      titles[#titles + 1] = item.app.title
+    end
+    local key = table.concat({ name, width, height, clock, table.concat(titles, ",") }, "|")
+    if not backdrop or backdrop.key ~= key then
+      local canvas = pixels.new(width, height - 1, colours.black)
+      wallpaper.paint(canvas, name)
+      icons.paint(canvas, icon_items)
+      if clock ~= "" then
+        local theme = ui.theme()
+        local x = canvas.pw - pixels.digits_width(clock) - 4
+        pixels.digits(canvas, x, 2, clock, theme.desktop_clock, theme.window_shadow)
+      end
+      backdrop = { key = key, canvas = canvas, clock = clock }
+    end
+    return backdrop.canvas
+  end
+
+  -- One dot wide on top of the backdrop: a thin outline left of and above each window, a
+  -- soft shadow right of and below it with a grip in the corner (the resize handle), and
+  -- a light edge above the taskbar.
+  local function frame_overlay(canvas)
+    local theme = ui.theme()
+    local overlay = pixels.new_overlay()
+    local function dot(x, y, colour)
+      pixels.overlay_set(canvas, overlay, x, y, colour)
+    end
+    for _, win in ipairs(state.stack) do
+      if not win.is_minimised and not win.is_maximised then
+        local left, top = (win.x - 1) * 2, (win.y - 1) * 3
+        local right, bottom = (win.x + win.w - 1) * 2, (win.y + win.h - 1) * 3
+        -- The outline stops short of the rounded corners.
+        for x = left + 1, right - 2 do
+          dot(x, top - 1, theme.window_outline)
+        end
+        for y = top + 1, bottom - 1 do
+          dot(left - 1, y, theme.window_outline)
+        end
+        for y = top + 1, bottom do
+          dot(right, y, theme.window_shadow)
+        end
+        for x = left + 1, right do
+          dot(x, bottom, theme.window_shadow)
+        end
+        dot(right + 1, bottom + 1, theme.window_outline)
+        dot(right, bottom + 2, theme.window_outline)
+        dot(right + 1, bottom + 2, theme.window_outline)
+      end
+    end
+    for x = 0, canvas.pw - 1 do
+      dot(x, canvas.ph - 1, theme.taskbar_edge)
+    end
+    return overlay
+  end
+
+  local function draw_backdrop()
+    local canvas = backdrop_canvas()
+    pixels.draw(canvas, frame_overlay(canvas))
+    icons.draw_labels(icon_items, selected_icon)
   end
 
   local function tray()
-    return { notices = #notices.list(),
+    local problems = #notices.problems()
+    return { problems = problems, messages = #notices.list() - problems,
       clock = taskbar.clock_text(config.get(desktop.CLOCK_SETTING)) }
   end
 
   local function draw_taskbar()
     bar_items = taskbar.layout(width, state.order, tray())
-    taskbar.draw(bar_items, height, width, wm.focused(state), #notices.problems() > 0,
-      menu ~= nil and menu.is_start)
+    taskbar.draw(bar_items, height, width, wm.focused(state), menu ~= nil and menu.is_start)
   end
 
   local function draw_toasts()
@@ -202,13 +412,12 @@ function desktop.run(parent_shell, start_apps)
   local function redraw()
     screen.setVisible(false)
     with_screen(function()
-      ui.fill(1, 1, width, height - 1, "desktop")
-      icons.draw(icon_items, selected_icon)
-      if #state.stack == 0 then
-        ui.text_at(2, height - 1, ui.fit("Start (Ctrl+Space): your apps. Right-click: more.",
-          width - 2), "desktop_text", "desktop")
-      end
+      draw_backdrop()
       local focused = wm.focused(state)
+      if not focused and not menu then
+        local hint = " " .. desktop.hint_text(has_mouse, width - 4) .. " "
+        ui.text_at(2, height - 1, hint, "desktop_text", "desktop")
+      end
       for _, win in ipairs(state.stack) do
         if win.is_minimised then
           win.content.setVisible(false)
@@ -222,9 +431,10 @@ function desktop.run(parent_shell, start_apps)
         end
       end
       draw_taskbar()
-      draw_toasts()
       if menu then
-        menus.draw(menu)
+        menus.draw(menu) -- toasts wait while a menu is open, so nothing overlaps it
+      else
+        draw_toasts()
       end
     end)
     screen.setVisible(true)
@@ -258,9 +468,14 @@ function desktop.run(parent_shell, start_apps)
     current_win = previous_win
     if not ok then
       -- Keep the error on screen until a key or click, so a crash can be read.
-      win.terminal.setTextColour(colours.red)
-      win.terminal.write(" " .. tostring(result))
+      local before = term.redirect(win.terminal)
+      ui.print("")
+      ui.print(win.title .. " crashed: " .. tostring(result), "error")
+      ui.print("Press a key to close", "dim")
+      term.redirect(before)
       win.wait_for_key = true
+      toasts.push(toast_state, win.title .. " crashed", os.clock(), "error")
+      needs_redraw = true
     elseif coroutine.status(win.co) == "dead" then
       win.is_dead = true
     else
@@ -297,20 +512,37 @@ function desktop.run(parent_shell, start_apps)
       { __index = _G })
   end
 
+  -- Apps start through desktop_app.lua (in the shell, so they get its path): a failing
+  -- app keeps its error on screen instead of the window vanishing.
+  local runner = desktop.runner_path()
+
   --- Open a command (nil: a Terminal) in a new window in front.
   function api.open(command, title, keep_open)
     local words = command and app_catalog.words(command) or {}
-    title = title or words[1] or "Terminal"
+    title = desktop.unique_title(title or words[1] or "Terminal", state.order)
     local win = new_window(title, function()
-      os.run(shell_env(), SHELL_PROGRAM, table.unpack(words))
-      if keep_open then
-        ui.print("")
-        ui.print("Press any key to close", "dim")
-        os.pullEvent("key")
+      if not command then
+        os.run(shell_env(), SHELL_PROGRAM)
+        return
       end
+      local run_args = { runner }
+      if keep_open then
+        run_args[#run_args + 1] = "--keep"
+      end
+      run_args[#run_args + 1] = title
+      for _, word in ipairs(words) do
+        run_args[#run_args + 1] = word
+      end
+      os.run(shell_env(), SHELL_PROGRAM, table.unpack(run_args))
     end)
     win.is_title_fixed = command ~= nil
     win.title = title -- the shell may have renamed it while starting
+  end
+
+  --- Pop up a toast.
+  function api.notify(text, level)
+    toasts.push(toast_state, text, os.clock(), level)
+    needs_redraw = true
   end
 
   local function close(win)
@@ -380,7 +612,8 @@ function desktop.run(parent_shell, start_apps)
     setTitle = function(index, title)
       local win = state.order[index]
       if win and not win.is_title_fixed then
-        win.title = title == "shell" and "Terminal" or title
+        win.base_title = win.base_title or win.title -- e.g. "Terminal 2"
+        win.title = title == "shell" and win.base_title or title
         needs_redraw = true
       end
     end,
@@ -394,20 +627,43 @@ function desktop.run(parent_shell, start_apps)
     needs_redraw = true
   end
 
-  local function confirm_restart()
+  local function confirm(question, yes_label, action)
     open_popup({
-      { label = "Restart now?", is_header = true },
-      { label = "Yes, restart", action = function() os.reboot() end },
+      { label = question, is_header = true },
+      { label = yes_label, action = action },
       { label = "No", action = function() end },
     }, 1, height - 1)
   end
 
+  local open_notices -- defined with the other popups below
+
+  local function shortcut_items()
+    local items = {}
+    for _, line in ipairs(desktop.SHORTCUTS) do
+      items[#items + 1] = { label = line[2], shortcut = line[1], is_disabled = true }
+    end
+    return items
+  end
+
   local function open_start()
     load_apps()
+    local count = #notices.list()
     local footer = {
+      { label = "All apps", action = function() api.open("apps", "Apps") end },
       { label = "Get apps", action = function() api.open("apps get", "Get apps") end },
+      { label = "Notices (" .. count .. ")", shortcut = "^N",
+        action = function() open_notices() end },
+      { label = "Keyboard shortcuts", action = function()
+        open_popup(shortcut_items(), 1, height - 1)
+      end },
+      { is_separator = true },
       { label = "Log out", action = function() os.queueEvent(session.LOGOUT_EVENT) end },
-      { label = "Restart", action = confirm_restart },
+      { label = "Restart", action = function()
+        confirm("Restart now?", "Yes, restart", os.reboot)
+      end },
+      { label = "Shut down", action = function()
+        confirm("Shut down now?", "Yes, shut down", os.shutdown)
+      end },
     }
     menu = menus.start(installed_apps, footer, user_name(), width, height - 1)
     needs_redraw = true
@@ -421,42 +677,46 @@ function desktop.run(parent_shell, start_apps)
     end
   end
 
+  -- Move or size a window with the arrow keys until Enter (keyboard-only players).
+  local function start_key_mode(win, kind)
+    if win.is_maximised then
+      toggle_maximise(win)
+    end
+    wm.raise(state, win)
+    key_mode = { win = win, kind = kind }
+    win.status = (kind == "move" and "Moving" or "Sizing") .. ": arrows, Enter when done"
+    needs_redraw = true
+  end
+
   local function window_items(win)
     return {
-      { label = win.is_minimised and "Restore" or "Minimise", action = function()
-        if win.is_minimised then
-          wm.raise(state, win)
-        else
-          wm.minimise(state, win)
-        end
-        needs_redraw = true
-      end },
-      { label = win.is_maximised and "Restore size" or "Maximise",
+      { label = win.is_minimised and "Restore" or "Minimise", shortcut = "^M",
+        action = function()
+          if win.is_minimised then
+            wm.raise(state, win)
+          else
+            wm.minimise(state, win)
+          end
+          needs_redraw = true
+        end },
+      { label = win.is_maximised and "Restore size" or "Maximise", shortcut = "^Up",
         action = function() toggle_maximise(win) end },
+      { label = "Move", action = function() start_key_mode(win, "move") end },
+      { label = "Size", action = function() start_key_mode(win, "size") end },
       { is_separator = true },
-      { label = "Close", action = function() close(win) end },
+      { label = "Close", shortcut = "^W", action = function() close(win) end },
     }
   end
 
   local function desktop_items()
     return {
-      { label = "New Terminal", action = function() api.open(nil, "Terminal") end },
+      { label = "New Terminal", shortcut = "^Enter",
+        action = function() api.open(nil, "Terminal") end },
       { label = "Apps", action = function() api.open("apps", "Apps") end },
       { label = "Get apps", action = function() api.open("apps get", "Get apps") end },
       { is_separator = true },
       { label = "Log out", action = function() os.queueEvent(session.LOGOUT_EVENT) end },
     }
-  end
-
-  local function notice_items()
-    local items = {}
-    for _, text in ipairs(notices.list()) do
-      items[#items + 1] = { label = text, is_disabled = true }
-    end
-    if #items == 0 then
-      items[1] = { label = "No notices", is_disabled = true }
-    end
-    return items
   end
 
   local function clock_items()
@@ -470,6 +730,32 @@ function desktop.run(parent_shell, start_apps)
       { label = "Minecraft time " .. taskbar.clock_text("game"), action = set_clock("game") },
       { label = "Server time    " .. taskbar.clock_text("real"), action = set_clock("real") },
     }
+  end
+
+  -- The notices with the clock choice on top: one list that works from the keyboard
+  -- (Ctrl+N) as well as from the tray.
+  local function notice_items()
+    local items = clock_items()
+    items[#items + 1] = { is_separator = true }
+    local problems = {}
+    for _, problem in ipairs(notices.problems()) do
+      problems[problem.text] = true
+    end
+    local count = 0
+    for _, text in ipairs(notices.list()) do
+      items[#items + 1] = { label = (problems[text] and "! " or "* ") .. text,
+        is_disabled = true }
+      count = count + 1
+    end
+    if count == 0 then
+      items[#items + 1] = { label = "No notices", is_disabled = true }
+    end
+    return items
+  end
+
+  function open_notices()
+    toasts.clear(toast_state)
+    open_popup(notice_items(), width, height - 1)
   end
 
   local function hidden_window_items()
@@ -522,7 +808,7 @@ function desktop.run(parent_shell, start_apps)
     if item.target == "start" then
       open_start()
     elseif item.target == "notices" then
-      open_popup(notice_items(), item.x, height - 1)
+      open_notices()
     elseif item.target == "clock" then
       open_popup(clock_items(), item.x, height - 1)
     elseif item.target == "more" then
@@ -685,6 +971,12 @@ function desktop.run(parent_shell, start_apps)
       end
     elseif key == keys.enter then
       api.open(nil, "Terminal")
+    elseif key == keys.n then
+      swallow_char = "n"
+      open_notices()
+    elseif key == keys.e and focused then
+      swallow_char = "e"
+      open_popup(window_items(focused), focused.x, focused.y + 1)
     elseif key == keys.w and focused then
       swallow_char = "w"
       close(focused)
@@ -720,6 +1012,29 @@ function desktop.run(parent_shell, start_apps)
       icon_items[selected_icon].app.action()
     end
     needs_redraw = true
+  end
+
+  -- Arrow keys while moving or sizing a window; Enter (or Backspace) finishes.
+  local function key_mode_input(event)
+    if event[1] ~= "key" then
+      return
+    end
+    local key, win = event[2], key_mode.win
+    local dx = (key == keys.right and 1) or (key == keys.left and -1) or 0
+    local dy = (key == keys.down and 1) or (key == keys.up and -1) or 0
+    if dx ~= 0 or dy ~= 0 then
+      if key_mode.kind == "move" then
+        wm.move(state, win, win.x + dx, win.y + dy)
+        win.content.reposition(win.x, win.y + 1)
+      else
+        wm.resize(state, win, win.w + dx, win.h + dy)
+      end
+      needs_redraw = true
+    elseif key == keys.enter or key == keys.numPadEnter or key == keys.backspace then
+      win.status = nil
+      key_mode = nil
+      apply_geometry(win)
+    end
   end
 
   local function menu_input(event)
@@ -759,11 +1074,22 @@ function desktop.run(parent_shell, start_apps)
       menu_input(event)
       return
     end
+    if key_mode then
+      if key_mode.win.is_dead then
+        key_mode = nil
+      else
+        key_mode_input(event)
+        return
+      end
+    end
     local win = wm.focused(state)
     if not win then
       desktop_key(event)
-    elseif win.wait_for_key and name == "key" then
-      win.is_dead = true
+    elseif win.wait_for_key then
+      -- A crashed window closes on a real key, never on Ctrl, Shift or Alt alone.
+      if name == "key" and not MODIFIER_KEYS[value] then
+        win.is_dead = true
+      end
     else
       resume(win, event)
       if #toast_state.items > 0 then
@@ -796,7 +1122,9 @@ function desktop.run(parent_shell, start_apps)
         visible = visible + 1
       end
     end
-    if visible > 1 then
+    -- The large clock is part of the backdrop: a new minute repaints it.
+    local is_new_minute = backdrop ~= nil and backdrop.clock ~= big_clock_text()
+    if visible > 1 or is_new_minute then
       needs_redraw = true
     elseif not needs_redraw then
       with_screen(draw_taskbar) -- just the clock

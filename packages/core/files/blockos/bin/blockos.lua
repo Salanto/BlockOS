@@ -133,6 +133,19 @@ local function show_status()
   local usage = disk_usage()
   print()
   ui.title("Disk")
+  local capacity = fs.getCapacity and fs.getCapacity("/")
+  if capacity and capacity > 0 then
+    -- How full the disk is, as a meter in half-cell steps (ui.meter), then the share.
+    local used = (capacity - usage.free) / capacity
+    ui.use("dim")
+    write(ui.pad("Used", 10))
+    local x, y = term.getCursorPos()
+    local width = math.max(6, math.min(20, ui.size() - x - 6))
+    ui.meter(x, y, width, used, used > 0.85 and "warn" or "ok")
+    ui.use("text")
+    term.setCursorPos(x + width + 1, y)
+    print(string.format("%d%%", math.floor(used * 100 + 0.5)))
+  end
   ui.field("Free", format_bytes(usage.free), usage.free < 64 * 1024 and "warn" or "ok")
   ui.field("System", format_bytes(usage.system))
   ui.field("Previous", format_bytes(usage.previous))

@@ -30,16 +30,28 @@ Either way, the first boot asks you to create an administrator account.
 (basic computers and turtles too, by keyboard).
 
 - **Taskbar** at the bottom: **Start**, a button for every open window (click to switch,
-  click the one in front to minimise, right-click for more) and the tray: the number of
-  notices (click to read them) and the clock (click to choose Minecraft or server time).
-- **Start** lists your apps by category; just type to search. Get apps, Log out and
-  Restart are at the bottom. Right-click an app to put it on the desktop.
-- **Windows**: drag the title bar to move, drag the bottom-right corner to resize,
-  double-click the title (or `+`) to maximise, `-` minimises, `x` closes. On basic
-  computers and small screens windows fill the screen.
-- **Desktop icons** for your pinned apps: double-click opens, right-click to remove.
+  click the one in front to minimise, right-click for more; `_` marks a minimised one) and
+  the tray: `!` problems, `*` messages (click to read them) and the clock (a sun or moon
+  for Minecraft time; click to choose Minecraft or server time).
+- **Start** lists your apps by category; just type to search. All apps, Get apps,
+  Notices, Keyboard shortcuts, Log out, Restart and Shut down are at the bottom.
+  Right-click an app to put it on the desktop.
+- **Windows** have a shadow: drag the title bar to move, drag the shadow's corner to
+  resize, double-click the title (or `+`) to maximise, `-` minimises, `x` closes. Ctrl+E
+  opens the window menu, whose Move and Size work with the arrow keys. An app that fails
+  keeps its window with the error instead of vanishing. On basic computers and small
+  screens windows fill the screen.
+- **Drawn in dots**: CC's teletext characters split every cell into 2x3 dots, so the
+  desktop has six times the screen's resolution where it matters: the wallpaper (Meadow,
+  a green hill under a blue sky; `set blockos.desktop.wallpaper plain` for a plain one),
+  little pictures for the icons, a large clock at the top right (`set
+  blockos.desktop.big_clock false` hides it), and one-dot outlines and shadows around
+  windows. Icons for your pinned apps: double-click opens, right-click to remove.
   Right-click the desktop for a new Terminal, Apps or Get apps.
-- **Toasts**: a new notice (mail, an alert, a problem) pops up above the tray.
+- **Toasts**: a new notice (mail, an alert, a problem) pops up above the tray; problems
+  stay until you dismiss them (click, or Ctrl+N).
+- **Readable everywhere**: every text has a contrast of at least 4.5:1, and nothing is
+  told by colour alone (a pointer marks the window in front and the menu entry chosen).
 
 **Get apps** shows what the package server offers, grouped by what it is for, with what is
 installed (`*`) or has an update (`^`): Enter shows the details (and which services come
@@ -51,6 +63,8 @@ along), `i` installs, `u` updates, `d` removes.
 | Ctrl+Tab | Next window |
 | Ctrl+Enter | A new Terminal |
 | Ctrl+W / Ctrl+M / Ctrl+Up | Close / minimise / maximise the window in front |
+| Ctrl+E | Window menu (Move and Size with the arrow keys, Enter when done) |
+| Ctrl+N | Notices and the clock |
 | Ctrl+D | Show the desktop (arrows and Enter open an icon) |
 
 The clock shows Minecraft time; `set blockos.desktop.clock real` shows the server's clock

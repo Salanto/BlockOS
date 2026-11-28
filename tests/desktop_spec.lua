@@ -1,6 +1,11 @@
 -- The desktop: the apps catalog, the window manager, taskbar, menus, icons and toasts,
 -- and the session loop itself on an off-screen window.
 return function(t)
+  -- The colour a theme role has on this computer.
+  local function ui_colour(import, role)
+    return import("ui").theme()[role]
+  end
+
   local function compare(a, b)
     if a == b then
       return 0
@@ -79,7 +84,12 @@ return function(t)
     t.eq(part, "close")
     win, part = wm.hit(state, b.x + b.w - 1, b.y + b.h - 1)
     t.eq(win, b)
-    t.eq(part, "resize")
+    t.eq(part, "content", "the window's last cell belongs to the program")
+    win, part = wm.hit(state, wm.resize_corner(b))
+    t.eq(win, b)
+    t.eq(part, "resize", "the shadow's corner resizes")
+    t.ok(wm.button_x(b, "close") - (wm.button_x(b, "maximise") + wm.BUTTON_WIDTH)
+      == wm.CLOSE_GAP, "a gap before the close button")
     win, part = wm.hit(state, a.x, a.y + 2) -- only A is there
     t.eq(win, a)
     t.eq(part, "content")
@@ -114,26 +124,33 @@ return function(t)
   t.it("the taskbar has Start, the windows and the tray", function()
     local import = t.fresh_import()
     local taskbar = import("taskbar")
-    local items = taskbar.layout(51, { { title = "Terminal" }, { title = "Mail" } },
-      { notices = 2, clock = "14:05" })
+    local items = taskbar.layout(51,
+      { { title = "Terminal" }, { title = "Mail", is_minimised = true } },
+      { problems = 1, messages = 2, clock = "14:05" })
     t.eq(items[1].target, "start")
     t.eq(items[2].target.title, "Terminal")
     t.eq(items[3].target.title, "Mail")
+    t.ok(items[3].text:find("_Mail"), "a minimised window is marked, not only coloured")
     t.eq(items[#items - 1].target, "clock")
     t.eq(items[#items].target, "notices")
+    t.ok(items[#items].text:find("!1") and items[#items].text:find("%*2"),
+      "problems and messages have their own marks: " .. items[#items].text)
+    t.ok(items[#items].is_problem)
     t.eq(taskbar.item_at(items, 2).target, "start")
 
     local many = {}
     for index = 1, 10 do
       many[index] = { title = "Window " .. index }
     end
-    items = taskbar.layout(39, many, { notices = 0, clock = "14:05" })
+    items = taskbar.layout(39, many, { problems = 0, messages = 0, clock = "14:05" })
     local found_more = false
     for _, item in ipairs(items) do
       found_more = found_more or item.target == "more"
     end
     t.ok(found_more, "windows that do not fit are behind +N")
-    t.ok(taskbar.clock_text("game"):match("^%d+:%d%d$"))
+    -- Minecraft time starts with a sun or a moon, so it is not taken for real time.
+    t.ok(taskbar.clock_text("game"):match("^.%s%d+:%d%d$"), taskbar.clock_text("game"))
+    t.ok(taskbar.clock_text("real"):match("^%d+:%d%d$"), taskbar.clock_text("real"))
   end)
 
   t.it("the Start menu groups apps and narrows them down as you type", function()
@@ -193,6 +210,147 @@ return function(t)
     t.eq(#state.items, toasts.MAX - 1)
     t.ok(toasts.expire(state, toasts.SECONDS + 1))
     t.eq(#state.items, 0)
+
+    t.ok(toasts.duration(string.rep("x", 60)) > toasts.duration("short"),
+      "longer text stays longer")
+    toasts.push(state, "Disk full", 0, "warn")
+    toasts.expire(state, 10000)
+    t.eq(#state.items, 1, "a problem stays until dismissed")
+    t.ok(toasts.clear(state))
+  end)
+
+  t.it("dots: two colours per cell from 2x3 dots, canvases and overlays", function()
+    local import = t.fresh_import()
+    local pixels = import("pixels")
+    local char, fg, bg = pixels.cell({ 1, 1, 1, 1, 1, 1 })
+    t.eq(char:byte(), 128, "one colour: an empty teletext cell")
+    t.eq(fg, 1, "no second colour")
+    t.eq(bg, 1)
+    char, fg, bg = pixels.cell({ 2, 2, 1, 1, 1, 1 })
+    t.eq(char:byte(), 128 + 1 + 2, "top row in the text colour")
+    t.eq(fg, 2)
+    t.eq(bg, 1)
+
+    local canvas = pixels.new(4, 2, colours.blue)
+    t.eq(canvas.pw, 8)
+    t.eq(canvas.ph, 6)
+    pixels.set(canvas, 0, 0, colours.white)
+    pixels.set(canvas, 99, 99, colours.white) -- outside: ignored
+    t.eq(pixels.get(canvas, 0, 0), colours.white)
+    local rows = pixels.rows(canvas)
+    t.eq(#rows, 2)
+    t.eq(#rows[1][1], 4)
+    t.eq(rows[1][1]:byte(1), 128 + 1, "the top-left dot")
+    t.eq(rows[1][2]:sub(1, 1), colours.toBlit(colours.white))
+
+    pixels.sprite(canvas, 2, 3, { "w.", ".w" }, { w = colours.red })
+    t.eq(pixels.get(canvas, 2, 3), colours.red)
+    t.eq(pixels.get(canvas, 3, 3), colours.blue, "a dot is see-through")
+    t.eq(pixels.digits_width("12:34"), 3 * 4 + 1 + 4, "four digits, a colon, gaps")
+
+    local overlay = pixels.new_overlay()
+    pixels.overlay_set(canvas, overlay, 7, 5, colours.black)
+    t.ok(overlay.rows[1] and not overlay.rows[0], "only the row it touches")
+    t.eq(pixels.get(canvas, 7, 5), colours.blue, "an overlay leaves the canvas alone")
+    local screen = window.create(term.current(), 1, 1, 4, 2, false)
+    local previous = term.redirect(screen)
+    pixels.draw(canvas, overlay)
+    term.redirect(previous)
+    local _, _, second_bg = screen.getLine(2)
+    t.eq(second_bg:sub(4, 4), colours.toBlit(colours.black),
+      "the bottom-right dot of the last cell is the overlay's")
+  end)
+
+  t.it("ui draws meters in half cells and the logo in dots, anywhere on screen", function()
+    local import = t.fresh_import()
+    local ui = import("ui")
+    local screen = window.create(term.current(), 1, 1, 20, 6, false)
+    local previous = term.redirect(screen)
+    ui.meter(2, 1, 10, 0.25, "ok", "faint") -- 5 of 20 half cells
+    ui.logo(3, 3)
+    term.redirect(previous)
+    local text, _, bg = screen.getLine(1)
+    local fill = colours.toBlit(ui.theme().ok)
+    local empty = colours.toBlit(ui.theme().faint)
+    t.eq(bg:sub(2, 3), fill .. fill, "two full cells")
+    t.eq(text:byte(4), 128 + 1 + 4 + 16, "then a half cell")
+    t.eq(bg:sub(4, 4), empty)
+    t.eq(bg:sub(5, 11), string.rep(empty, 7), "the rest empty")
+    local logo_text = screen.getLine(3)
+    t.ok(logo_text:byte(3) >= 128 and logo_text:byte(3) < 160, "the logo is teletext dots")
+    t.eq(logo_text:sub(1, 2), "  ", "drawn at its own position")
+  end)
+
+  t.it("rows of full-screen tools can carry a meter in their free space", function()
+    local import = t.fresh_import()
+    local ui = import("ui")
+    local screen = window.create(term.current(), 1, 1, 30, 8, false)
+    local previous = term.redirect(screen)
+    t.ok(ui.row_meter(1, 10, 30, 0.5), "drawn when there is room")
+    t.ok(not ui.row_meter(2, 28, 30, 0.5), "nothing when the row is nearly full")
+    term.redirect(previous)
+    local _, _, bg = screen.getLine(1)
+    local fill = colours.toBlit(ui.theme().ok)
+    t.eq(bg:sub(30 - ui.ROW_METER_MAX, 30 - ui.ROW_METER_MAX), fill, "right-aligned, 12 wide")
+    t.eq(bg:sub(30, 30), colours.toBlit(colours.black), "the last column stays free")
+
+    -- tab_app hands each visible row and its free column to after_row.
+    local seen = {}
+    previous = term.redirect(screen)
+    t.with_input(function()
+      import("tab_app").run({
+        title = "Test",
+        tabs = { {
+          title = "Rows",
+          load = function() return { { name = "a" }, { name = "bbb" } } end,
+          describe = function(row) return row.name end,
+          after_row = function(row, _, free_x) seen[#seen + 1] = row.name .. "@" .. free_x end,
+        } },
+      })
+    end, { { "char", "q" } })
+    term.redirect(previous)
+    t.eq(seen[1], "a@5", "the first row's free space starts after its text")
+    t.eq(seen[2], "bbb@7")
+  end)
+
+  t.it("the Meadow wallpaper and the icon pictures paint in dots", function()
+    local import = t.fresh_import()
+    local pixels = import("pixels")
+    local wallpaper = import("wallpaper")
+    local icons = import("icons")
+    t.ok(wallpaper.meadow(0, 0, 102, 54):find("sky"), "sky at the top")
+    t.ok(wallpaper.meadow(60, 53, 102, 54):find("hill"), "the hill at the bottom")
+    local canvas = pixels.new(51, 18, colours.black)
+    wallpaper.paint(canvas, "meadow")
+    t.ok(pixels.get(canvas, 0, 0) ~= colours.black, "painted")
+    t.eq(#pixels.rows(canvas), 18)
+
+    t.eq(icons.sprite_for({ title = "Mail" }), "mail")
+    t.eq(icons.sprite_for({ title = "Something", category = "Storage" }), "storage")
+    t.eq(icons.sprite_for({ title = "Mine", icon = "turtle" }), "turtle", "an app's own icon")
+    t.eq(icons.sprite_for({ title = "Odd" }), "window")
+    for name, sprite in pairs(icons.SPRITES) do
+      t.eq(#sprite, 6, name .. " is 6 rows")
+      for _, row in ipairs(sprite) do
+        t.eq(#row, 6, name .. " rows are 6 dots")
+      end
+    end
+    local items = icons.layout({ { title = "Terminal" } }, 51, 18)
+    icons.paint(canvas, items)
+    t.eq(pixels.get(canvas, (items[1].x + 2) * 2, (items[1].y - 1) * 3),
+      ui_colour(import, "icon_ink"), "the terminal picture's top-left dot")
+  end)
+
+  t.it("window titles are numbered and the hint fits the device", function()
+    local import = t.fresh_import()
+    local desktop = import("desktop")
+    local windows = { { title = "Terminal" }, { title = "Terminal 2" } }
+    t.eq(desktop.unique_title("Terminal", windows), "Terminal 3")
+    t.eq(desktop.unique_title("Mail", windows), "Mail")
+    t.ok(desktop.hint_text(true, 60):find("Right%-click"))
+    t.ok(not desktop.hint_text(false, 60):find("click"), "no mouse words without a mouse")
+    local short = desktop.hint_text(false, 20)
+    t.ok(#short <= 20 and short:sub(-1) ~= " ", "cut at a word: " .. short)
   end)
 
   t.it("the desktop can be switched off per computer", function()
@@ -208,6 +366,9 @@ return function(t)
   t.it("runs a session: a window, the taskbar, Start by mouse, Ctrl+W closes", function()
     local import = t.fresh_import()
     local desktop = import("desktop")
+    desktop.runner_path = function()
+      return "/" .. fs.combine(t.repo, "packages/desktop/files/blockos/lib/desktop_app.lua")
+    end
     local screen = window.create(term.current(), 1, 1, 51, 19, false)
     local previous = term.redirect(screen)
     local lines = {}
@@ -244,6 +405,16 @@ return function(t)
         ctrl(keys.w)
         sleep(0.2)
         lines.closed = screen.getLine(19)
+        desktop.open("nosuchapp", "Broken") -- an app that cannot start
+        sleep(0.3)
+        lines.broken = screen_text()
+        os.queueEvent("key", keys.leftCtrl, false) -- Ctrl alone must not close it
+        os.queueEvent("key_up", keys.leftCtrl)
+        sleep(0.1)
+        lines.still_broken = screen.getLine(19)
+        ctrl(keys.n) -- notices and the clock, by keyboard
+        sleep(0.2)
+        lines.notices = screen_text()
       end)
     term.redirect(previous)
     t.ok(ok, tostring(err))
@@ -256,5 +427,9 @@ return function(t)
     t.ok(lines.after_click:find("\n.?>"), "still there after a click:\n" .. lines.after_click)
     t.ok(lines.start:find("Search"), "the Start menu opened")
     t.ok(not lines.closed:find("Terminal"), "closed: " .. lines.closed)
+    t.ok(lines.broken:find("Broken stopped"), "a failing app keeps its window:\n" .. lines.broken)
+    t.ok(lines.still_broken:find("Broken"), "Ctrl alone does not close it: " .. lines.still_broken)
+    t.ok(lines.notices:find("Minecraft time"), "Ctrl+N lists the clock and notices:\n"
+      .. lines.notices)
   end)
 end

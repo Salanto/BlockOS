@@ -48,6 +48,7 @@ config.define(repo.STORAGE_SETTING, {
 --- Hardware and domain access (tests replace these).
 repo.env = {
   free = nil, -- optional function(root) -> bytes (tests fake full disks)
+  capacity = nil, -- optional function(root) -> bytes
   is_joined = function()
     local found, domain = pcall(import, "domain")
     return found and domain.is_joined()
@@ -137,6 +138,21 @@ function repo.free(root)
     existing = fs.getDir(existing)
   end
   return fs.getFreeSpace(existing == "" and "/" or existing)
+end
+
+--- How big the drive under a place is, when CC can tell.
+-- @tparam string root
+-- @treturn number|nil bytes
+function repo.capacity(root)
+  if repo.env.capacity then
+    return repo.env.capacity(root)
+  end
+  local existing = fs.combine(root, "")
+  while existing ~= "" and not fs.exists(existing) do
+    existing = fs.getDir(existing)
+  end
+  local ok, capacity = pcall(fs.getCapacity, existing == "" and "/" or existing)
+  return ok and capacity or nil
 end
 
 local function repo_dir(root)
@@ -670,7 +686,7 @@ end
 
 --- Everything the manager shows: where packages go first, each place with its drive,
 -- label, free space and packages, and each package with its place and access.
--- @treturn table { storage, problem?, places = { { name, drive?, label?, free,
+-- @treturn table { storage, problem?, places = { { name, drive?, label?, free, capacity?,
 --   is_computer, packages } }, packages = { { name, version, place, groups? } } }
 function repo.overview()
   local by_root = repo.packages_by_root()
@@ -687,6 +703,7 @@ function repo.overview()
       drive = drive,
       label = drive and disk_api.getLabel(drive) or nil,
       free = repo.free(root),
+      capacity = repo.capacity(root),
       is_computer = root == repo.computer_root(),
       packages = by_root[root] or {},
     }
