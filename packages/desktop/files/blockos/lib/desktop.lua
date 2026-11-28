@@ -286,7 +286,7 @@ function desktop.run(parent_shell, start_apps)
   function api.open(command, title, keep_open)
     local words = command and import("app_catalog").words(command) or {}
     title = title or words[1] or "Terminal"
-    start(title, function()
+    local task = start(title, function()
       local env = shell_env()
       os.run(env, SHELL_PROGRAM, table.unpack(words))
       if keep_open then
@@ -295,6 +295,11 @@ function desktop.run(parent_shell, start_apps)
         os.pullEvent("key")
       end
     end, true)
+    task.is_title_fixed = command ~= nil
+    if command then
+      task.title = title -- the shell may have renamed it while starting
+      is_bar_dirty = true
+    end
   end
 
   local function find_task(title)
@@ -366,9 +371,12 @@ function desktop.run(parent_shell, start_apps)
       return false
     end,
     getFocus = function() return shown end,
+    -- The rom shell names its tab after the program it runs: app tabs keep their own
+    -- title, a Terminal shows what runs in it ("Terminal" while it waits).
     setTitle = function(index, title)
-      if tasks[index] then
-        tasks[index].title = title
+      local task = tasks[index]
+      if task and not task.is_title_fixed then
+        task.title = title == "shell" and "Terminal" or title
         is_bar_dirty = true
       end
     end,
