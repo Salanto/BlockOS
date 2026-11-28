@@ -45,9 +45,13 @@ config.define(repo.STORAGE_SETTING, {
   type = "string",
 })
 
---- Hardware access (tests replace these).
+--- Hardware and domain access (tests replace these).
 repo.env = {
   free = nil, -- optional function(root) -> bytes (tests fake full disks)
+  is_joined = function()
+    local found, domain = pcall(import, "domain")
+    return found and domain.is_joined()
+  end,
 }
 
 local root_override = nil -- { disks = { ... }, computer = path|nil } (tests)
@@ -563,13 +567,13 @@ end
 -- Request handlers (protocol "blockos.pkg")
 ------------------------------------------------------------------------------
 
---- @treturn table { [op] = function(request_ctx, args) }
 --- Argument schemas (see wire.validate).
 repo.ARGS = {
   fetch = { name = { type = "string", max = 32 } },
   publish = { raw = "string" },
 }
 
+--- @treturn table { [op] = function(request_ctx, args) }
 function repo.handlers()
   local handlers = {}
 
@@ -618,7 +622,178 @@ function repo.handlers()
     return { name = meta.name, version = meta.version }
   end)
 
+  repo.add_manage_handlers(handlers)
   return handlers
+end
+
+------------------------------------------------------------------------------
+-- Managing the server from anywhere (pkg-server-tools)
+------------------------------------------------------------------------------
+
+--- May this request change the server? In a domain: domain admins and the server's own
+-- local admin; without a domain everyone may (friends only).
+-- @tparam table ctx Request context ({ token?, local_admin? }).
+-- @treturn[1] true
+-- @treturn[2] nil
+-- @treturn[2] string error message
+function repo.require_admin(ctx)
+  if ctx.local_admin or not repo.env.is_joined() then
+    return true
+  end
+  local user, err = rpc.require_user(ctx, { ADMINS })
+  if not user then
+    return nil, err
+  end
+  return true
+end
+
+--- A place's short name: "computer", or the disk's mount name ("disk2").
+-- @tparam string root
+-- @treturn string
+function repo.place_name(root)
+  if root == repo.computer_root() then
+    return "computer"
+  end
+  return fs.getName(root)
+end
+
+local function root_of_place(place)
+  for _, root in ipairs(repo.roots()) do
+    if repo.place_name(root) == place then
+      return root
+    end
+  end
+  return nil
+end
+
+--- Everything the manager shows: where packages go first, each place with its drive,
+-- label, free space and packages, and each package with its place and access.
+-- @treturn table { storage, problem?, places = { { name, drive?, label?, free,
+--   is_computer, packages } }, packages = { { name, version, place, groups? } } }
+function repo.overview()
+  local by_root = repo.packages_by_root()
+  local drives = {}
+  for _, found in ipairs(repo.disks()) do
+    drives[found.root] = found.drive
+  end
+  local disk_api = import("diskstore").env.disk
+  local places = {}
+  for _, root in ipairs(repo.roots()) do
+    local drive = drives[root]
+    places[#places + 1] = {
+      name = repo.place_name(root),
+      drive = drive,
+      label = drive and disk_api.getLabel(drive) or nil,
+      free = repo.free(root),
+      is_computer = root == repo.computer_root(),
+      packages = by_root[root] or {},
+    }
+  end
+  local rules = repo.rules()
+  local packages = {}
+  for name, meta in pairs(repo.scan()) do
+    packages[#packages + 1] = {
+      name = name,
+      version = meta.version or "?",
+      place = repo.place_name(meta.root),
+      groups = rules[name] and rules[name].groups or nil,
+    }
+  end
+  table.sort(packages, function(a, b) return a.name < b.name end)
+  return {
+    storage = repo.prefers_disks() and "disks" or "computer",
+    problem = repo.storage_problem(),
+    places = places,
+    packages = packages,
+  }
+end
+
+local function import_source(args)
+  if args.from == "latest" then
+    return pkg.github_source()
+  elseif args.from == "tag" and args.tag then
+    return pkg.github_source(args.tag)
+  elseif args.from == "disk" then
+    local dir = repo.find_package_disk()
+    if not dir then
+      return nil, "no package disk in a drive of the package server"
+    end
+    return pkg.disk_source(dir)
+  end
+  return nil, "import from latest, tag (with a tag) or disk"
+end
+
+-- The changes, each run after repo.require_admin; labels and the warning follow.
+local function manage_operations()
+  local ARGS = import("pkg_remote").MANAGE_ARGS
+  return {
+    rule_set = { ARGS.rule_set, function(args)
+      local groups = args.groups
+      for _, group in ipairs(groups or {}) do
+        if type(group) ~= "string" then
+          return nil, "groups must be names"
+        end
+      end
+      repo.set_rule(args.name, groups)
+      return true
+    end },
+    remove = { ARGS.remove, function(args) return repo.remove(args.name) end },
+    move = { ARGS.move, function(args)
+      local root = root_of_place(args.place)
+      if not root then
+        return nil, "no place named " .. args.place
+      end
+      return repo.move(args.name, root)
+    end },
+    storage_set = { ARGS.storage_set, function(args)
+      if not repo.STORAGE_CHOICES[args.storage] then
+        return nil, "storage is computer or disks"
+      end
+      config.set(repo.STORAGE_SETTING, args.storage)
+      return true
+    end },
+    label = { nil, function() return { changed = repo.label_disks() } end },
+    import = { ARGS.import, function(args)
+      local source, err = import_source(args)
+      if not source then
+        return nil, err
+      end
+      local log = {}
+      local stored, failed = repo.import(source, function(message, role)
+        if role ~= "dim" then
+          log[#log + 1] = message
+        end
+      end)
+      if not stored then
+        return nil, failed
+      end
+      return { stored = stored, failed = failed, log = log }
+    end },
+  }
+end
+
+--- Add the management operations to a handler table (see pkg_remote.MANAGE_ARGS).
+-- @tparam table handlers
+function repo.add_manage_handlers(handlers)
+  function handlers.overview()
+    return repo.overview()
+  end
+  for op, operation in pairs(manage_operations()) do
+    local schema, apply = operation[1], operation[2]
+    local function guarded(ctx, args)
+      local ok, err = repo.require_admin(ctx)
+      if not ok then
+        return nil, err
+      end
+      local result, apply_error = apply(args or {})
+      repo.check_storage()
+      if result == nil then
+        return nil, apply_error
+      end
+      return result
+    end
+    handlers[op] = schema and rpc.with_args(schema, guarded) or guarded
+  end
 end
 
 return repo

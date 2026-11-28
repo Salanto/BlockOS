@@ -85,6 +85,27 @@ return function(t)
     net = { kind = "base" },
   }
 
+  t.it("the role picker says which services a package brings along", function()
+    t.fresh_import()
+    local role_picker = import("role_picker")
+    local items = role_picker.package_items({
+      ["mail-tools"] = { optional = true, kind = "tools", description = "Mail",
+        depends = { ["mail-protocol"] = "*" } },
+      ["mail-protocol"] = { optional = true, kind = "protocol" },
+      logistics = { optional = true, kind = "bundle", description = "Storage",
+        depends = { ["logistics-display"] = "*" } },
+      ["logistics-display"] = { optional = true, kind = "application",
+        depends = { ["logistics-protocol"] = "*" } },
+      ["logistics-protocol"] = { optional = true, kind = "protocol" },
+    }, {})
+    local by_name = {}
+    for _, item in ipairs(items) do
+      by_name[item.name] = item
+    end
+    t.eq(by_name.logistics.detail, "+ runs logistics-display; Storage")
+    t.eq(by_name["mail-tools"].detail, "Mail", "no services, no note")
+  end)
+
   t.it("the role picker offers packages worth choosing and assigns only changes", function()
     t.fresh_import()
     local role_picker = import("role_picker")

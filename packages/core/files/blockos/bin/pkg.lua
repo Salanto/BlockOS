@@ -242,6 +242,21 @@ local function check_requirements(packages)
   return true
 end
 
+-- Say what comes along as dependencies, so nobody is surprised by what a computer ends
+-- up running; services are shown as a warning.
+local function show_pulled_in(index, names)
+  local pulled = pkg.pulled_in(index, names)
+  if #pulled == 0 then
+    return
+  end
+  ui.print("Also installs (needed by " .. table.concat(names, ", ") .. "):", "dim")
+  for _, entry in ipairs(pulled) do
+    local text = "  " .. entry.name .. (entry.is_service and " (runs a service)" or "")
+      .. (entry.description and (": " .. entry.description) or "")
+    ui.print(text, entry.is_service and "warn" or "dim")
+  end
+end
+
 local function install(source, names, force)
   local index, err = source.index()
   if not index then
@@ -253,6 +268,7 @@ local function install(source, names, force)
     ui.print(select_error, "error")
     return
   end
+  show_pulled_in(index, names)
   local fetched, packages = pkg.fetch(source, show_progress, selected)
   if not fetched then
     ui.print(packages, "error")

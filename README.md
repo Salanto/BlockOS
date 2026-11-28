@@ -193,6 +193,18 @@ so other computers install and update from it right away: `pkg` uses a package s
 finds one (setting, domain record or the network) and GitHub otherwise (`--github` forces it).
 `pkgserver allow <name> <group>` limits a package to a group.
 
+`pkgserver` on its own opens the manager (full screen, like `dsa`): a Packages tab (import,
+limit to groups by ticking them, move to another disk, remove) and a Disks tab (each disk with
+its drive, free space and packages; switch between disks first and computer first). Floppies
+holding packages are labelled with what is on them (`pkgs: core, net +3`), so hovering the item
+in-game tells you; a label you gave a floppy yourself is kept. `pkgserver disks` prints the same
+per disk.
+
+`pkg-server-tools` works from any computer: `pkgserver` manages the package server `pkg` uses
+(or `--server <name>`), and on the server itself it works directly. Installing the tools
+never turns a computer into a package server; only `pkg install pkg-server` does. In a domain
+only domain admins may change the server; without one anyone may.
+
 ## Logistics
 
 Know what you have and where, get items delivered, and know when you are running out, with
@@ -230,13 +242,6 @@ Alarms:
 - **Speaker:** plays a note, any Minecraft sound, or a `.dfpwm` recording (an "ALERT!" voice
   clip works). Set it with `logistics sound ...`.
 - **Board:** `logistics board <monitor or Display Link>`, on any computer. A big monitor (about
-`pkgserver` on its own opens the manager (full screen, like `dsa`): a Packages tab (import,
-limit to groups by ticking them, move to another disk, remove) and a Disks tab (each disk with
-its drive, free space and packages; switch between disks first and computer first). Floppies
-holding packages are labelled with what is on them (`pkgs: core, net +3`), so hovering the item
-in-game tells you; a label you gave a floppy yourself is kept. `pkgserver disks` prints the same
-per disk.
-
   5x3 blocks) shows the **wall**: the controller on the left, every node stacked on the right
   with its chests coloured by how full they are, items flying along the rows as they move,
   and low items, alerts and recent moves under the controller. Nodes that can reach GPS

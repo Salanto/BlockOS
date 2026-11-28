@@ -162,6 +162,29 @@ return function(t)
     t.ok(not pkg.select(index, { "missing" }))
   end)
 
+  t.it("pulled_in lists new dependencies and marks the services among them", function()
+    local import = t.fresh_import()
+    local pkg = import("pkg")
+    local index = { packages = {
+      core = { version = "1" },
+      ["x-tools"] = { version = "1", optional = true, kind = "tools",
+        depends = { ["x-server"] = "*" } },
+      ["x-server"] = { version = "1", optional = true, kind = "application",
+        description = "Serves x", depends = { ["x-protocol"] = "*", core = "*" } },
+      ["x-protocol"] = { version = "1", optional = true, kind = "protocol" },
+    } }
+    t.eq(table.concat(pkg.dependencies_of(index, { "x-tools" }), ","),
+      "core,x-protocol,x-server")
+    local pulled = pkg.pulled_in(index, { "x-tools" }, {})
+    t.eq(#pulled, 2, "core is not optional, so not listed")
+    t.eq(pulled[1].name, "x-protocol")
+    t.ok(not pulled[1].is_service)
+    t.eq(pulled[2].name, "x-server")
+    t.ok(pulled[2].is_service)
+    t.eq(#pkg.pulled_in(index, { "x-tools" }, { ["x-server"] = {}, ["x-protocol"] = {} }), 0,
+      "installed ones are not listed")
+  end)
+
   t.it("rollback swaps the current and previous versions", function()
     local import = t.fresh_import()
     local pkg = import("pkg")

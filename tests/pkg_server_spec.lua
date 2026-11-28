@@ -253,6 +253,51 @@ return function(t)
     t.ok(not repo.move("nothing", other))
   end)
 
+  t.it("manage operations are open without a domain and need a domain admin in one", function()
+    local import, repo = new_repo()
+    repo.store(encode(import, "alpha", "1.0.0"))
+    local handlers = repo.handlers()
+
+    repo.env.is_joined = function() return false end
+    t.ok(handlers.rule_set({}, { name = "alpha", groups = { "engineers" } }), "standalone: open")
+    t.eq(repo.rules().alpha.groups[1], "engineers")
+
+    repo.env.is_joined = function() return true end
+    local _, err = handlers.rule_set({}, { name = "alpha" })
+    t.eq(err, "login required")
+    _, err = handlers.remove({ token = "guest" }, { name = "alpha" })
+    t.eq(err, "permission denied")
+    t.ok(handlers.rule_set({ token = "admin" }, { name = "alpha" }), "domain admin")
+    t.eq(repo.rules().alpha, nil)
+    t.ok(handlers.rule_set({ local_admin = true }, { name = "alpha", groups = { "x" } }),
+      "the server's own local admin")
+    t.ok(not handlers.storage_set({ token = "admin" }, { storage = "cloud" }))
+  end)
+
+  t.it("the overview names places, and moves go by place name", function()
+    with_storage("computer", function(import, repo, disk)
+      repo.env.is_joined = function() return false end
+      repo.store(encode(import, "alpha", "1.0.0"))
+      local handlers = repo.handlers()
+      local overview = handlers.overview({})
+      t.eq(overview.storage, "computer")
+      t.eq(overview.packages[1].place, "computer")
+      t.eq(#overview.places, 2)
+      t.ok(overview.places[1].is_computer)
+      t.eq(overview.places[1].packages[1], "alpha")
+
+      local disk_place = fs.getName(disk)
+      t.ok(handlers.move({}, { name = "alpha", place = disk_place }))
+      t.eq(handlers.overview({}).packages[1].place, disk_place)
+      t.ok(not handlers.move({}, { name = "alpha", place = "nowhere" }))
+
+      t.ok(handlers.storage_set({}, { storage = "disks" }))
+      t.eq(handlers.overview({}).storage, "disks")
+      t.ok(handlers.remove({}, { name = "alpha" }))
+      t.eq(#handlers.overview({}).packages, 0)
+    end)
+  end)
+
   t.it("pkg installs from the server over rpc", function()
     local import, repo, rpc = new_repo()
     local core_files = { ["blockos/boot.lua"] = "-- boot", ["blockos/kernel/x.lua"] = "return 1" }

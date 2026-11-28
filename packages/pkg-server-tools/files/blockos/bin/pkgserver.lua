@@ -1,7 +1,7 @@
--- pkgserver: manage the packages this computer serves.
+-- pkgserver: manage a package server, from the server itself or any other computer.
 --
 --   pkgserver                             the manager (full screen, like dsa)
---   pkgserver status                      drives, free space and packages
+--   pkgserver status                      places, free space and packages
 --   pkgserver disks                       each disk and the packages on it
 --   pkgserver import --disk | --tag <tag> | --latest
 --   pkgserver allow <name> <group...>     restrict a package to groups
@@ -9,55 +9,84 @@
 --   pkgserver remove <name>               stop serving a package
 --   pkgserver storage [computer|disks]    where packages go first (disks: moved off
 --                                         the computer whenever a disk has room)
-local args = { ... }
+--   --server <name>                       manage that server (default: this computer
+--                                         when it is one, else the one pkg uses)
+-- In a domain the server only takes changes from domain admins.
 local ui = blockos.ui
-local pkg = blockos.pkg
-local config = import("config")
-local repo = import("repo")
 
 local function print_usage()
-  print("Usage: pkgserver (the manager) | status | disks")
+  print("Usage: pkgserver [--server <name>]  (the manager)")
+  print("       pkgserver status | disks")
   print("       pkgserver import --disk | --tag <tag> | --latest")
   print("       pkgserver allow <name> <group...> | public <name>")
   print("       pkgserver remove <name>")
   print("       pkgserver storage [computer|disks]")
 end
 
--- Move what can go to disks now, relabel the disks and say what is left to fix.
-local function check_storage()
-  local moved, problem = repo.check_storage()
-  if moved > 0 then
-    ui.print("Moved " .. moved .. " package(s) from the computer to disks.", "ok")
+-- Split off --server <name> / --server=<name>.
+local function parse(words)
+  local args, server = {}, nil
+  local index = 1
+  while index <= #words do
+    local word = words[index]
+    local inline = word:match("^%-%-server=(.+)$")
+    if inline then
+      server = inline
+    elseif word == "--server" then
+      index = index + 1
+      server = words[index]
+    else
+      args[#args + 1] = word
+    end
+    index = index + 1
   end
-  if problem then
-    ui.print(problem, "warn")
+  return args, server
+end
+
+local args, server_name = parse({ ... })
+local connection, connect_error = import("pkgserver_client").connect(server_name)
+if not connection then
+  ui.print(connect_error, "error")
+  return
+end
+local call = connection.call
+
+local function kilobytes(bytes)
+  return string.format("%.0fKB", bytes / 1024)
+end
+
+-- Show the storage warning, if there is one now.
+local function show_problem()
+  local overview = call("overview")
+  if overview and overview.problem then
+    ui.print(overview.problem, "warn")
   end
 end
 
-local function show_storage()
-  if repo.prefers_disks() then
-    print("Packages go to disks first, the computer only when every disk is full.")
-  else
-    print("Packages go to the computer first, disks when it is full.")
+-- Run a change and report it; failures raise, so scripts notice.
+local function change(op, op_args, success)
+  local result, err = call(op, op_args)
+  if not result then
+    error(tostring(err), 0)
   end
+  ui.print(success, "ok")
+  show_problem()
+  return result
 end
 
-local function set_storage(choice)
-  if not repo.STORAGE_CHOICES[choice] then
-    print_usage()
-    return
+local function describe_storage(storage)
+  if storage == "disks" then
+    return "Packages go to disks first, the computer only when every disk is full."
   end
-  config.set(repo.STORAGE_SETTING, choice)
-  show_storage()
-  check_storage()
+  return "Packages go to the computer first, disks when it is full."
 end
 
-local function is_admin()
-  if blockos.user and blockos.user.is_admin then
-    return true
+local function load_overview()
+  local overview, err = call("overview")
+  if not overview then
+    error(tostring(err), 0)
   end
-  ui.print("Only administrators can change the package server.", "error")
-  return false
+  return overview
 end
 
 -- Groups in `names` that no longer exist in the domain; nil if not checkable.
@@ -69,100 +98,52 @@ local function find_unknown_groups(names)
   return domain.find_unknown(names)
 end
 
--- A rule naming only deleted groups hides the package from everyone but
--- domain admins, so point such groups out.
-local function warn_unknown_groups(rules)
-  for name, rule in pairs(rules) do
-    local unknown = find_unknown_groups(rule.groups)
-    if unknown and #unknown > 0 then
-      ui.print(name .. ": group(s) no longer in the domain: " .. table.concat(unknown, ", "),
-        "warn")
-    end
-  end
-end
-
-local function allow(name, groups)
-  local unknown = find_unknown_groups(groups)
-  if unknown and #unknown > 0 then
-    ui.print("No such group in the domain: " .. table.concat(unknown, ", "), "error")
-    return
-  end
-  repo.set_rule(name, groups)
-  ui.print(name .. " is now limited to: " .. table.concat(groups, ", "), "ok")
-end
-
--- "disk2 (drive_3)", "/var (computer)"
-local function describe_place(root, drives)
-  if root == repo.computer_root() then
-    return root .. " (computer)"
-  end
-  return drives[root] and (root .. " (" .. drives[root] .. ")") or root
-end
-
-local function drive_names()
-  local drives = {}
-  for _, found in ipairs(repo.disks()) do
-    drives[found.root] = found.drive
-  end
-  return drives
-end
-
 local function show_status()
-  local drives = drive_names()
-  local by_root = repo.packages_by_root()
+  local overview = load_overview()
+  ui.print("Package server: " .. connection.describe, "dim")
+  print(describe_storage(overview.storage))
   local rows = {}
-  for _, root in ipairs(repo.roots()) do
+  for _, place in ipairs(overview.places) do
     rows[#rows + 1] = {
-      root = describe_place(root, drives),
-      free = string.format("%.0fKB", repo.free(root) / 1024),
-      count = #(by_root[root] or {}),
+      place = place.name .. (place.drive and (" (" .. place.drive .. ")") or ""),
+      free = kilobytes(place.free),
+      count = #place.packages,
     }
   end
-  show_storage()
-  ui.title("Drives")
-  ui.table({ { title = "DRIVE", key = "root" }, { title = "FREE", key = "free" },
+  ui.title("Places")
+  ui.table({ { title = "PLACE", key = "place" }, { title = "FREE", key = "free" },
     { title = "PACKAGES", key = "count" } }, rows)
-
-  local rules = repo.rules()
-  local packages = {}
-  for name, meta in pairs(repo.scan()) do
-    local rule = rules[name]
-    packages[#packages + 1] = {
-      name = name,
-      version = meta.version,
-      drive = meta.root == repo.computer_root() and "computer" or fs.getName(meta.root),
-      access = rule and table.concat(rule.groups, ", ") or "public",
-    }
-  end
-  table.sort(packages, function(a, b) return a.name < b.name end)
   print()
   ui.title("Packages")
   ui.table({
     { title = "PACKAGE", key = "name" },
     { title = "VERSION", key = "version" },
-    { title = "DRIVE", key = "drive" },
-    { title = "ACCESS", key = "access" },
-  }, packages, function(row) return row.access == "public" and "text" or "warn" end)
-  warn_unknown_groups(rules)
-  local problem = repo.storage_problem()
-  if problem then
-    ui.print(problem, "warn")
+    { title = "PLACE", key = "place" },
+    { title = "ACCESS", key = function(row)
+      return row.groups and table.concat(row.groups, ", ") or "public"
+    end },
+  }, overview.packages, function(row) return row.groups and "warn" or "text" end)
+  for _, row in ipairs(overview.packages) do
+    local unknown = row.groups and find_unknown_groups(row.groups)
+    if unknown and #unknown > 0 then
+      ui.print(row.name .. ": group(s) no longer in the domain: " .. table.concat(unknown, ", "),
+        "warn")
+    end
+  end
+  if overview.problem then
+    ui.print(overview.problem, "warn")
   end
 end
 
--- Each place with its label and the packages on it.
 local function show_disks()
-  local drives = drive_names()
-  local by_root = repo.packages_by_root()
-  local disk_api = import("diskstore").env.disk
-  for _, root in ipairs(repo.roots()) do
-    ui.title(describe_place(root, drives))
-    local label = drives[root] and disk_api.getLabel(drives[root])
-    if label then
-      ui.field("Label", label)
+  local overview = load_overview()
+  for _, place in ipairs(overview.places) do
+    ui.title(place.name .. (place.drive and (" (" .. place.drive .. ")") or ""))
+    if place.label then
+      ui.field("Label", place.label)
     end
-    ui.field("Free", string.format("%.0fKB", repo.free(root) / 1024))
-    local names = by_root[root] or {}
+    ui.field("Free", kilobytes(place.free))
+    local names = place.packages
     ui.print(#names > 0 and table.concat(names, ", ") or "No packages.",
       #names > 0 and "text" or "dim")
     print()
@@ -170,62 +151,59 @@ local function show_disks()
 end
 
 local function import_packages(flag, tag)
-  local source
+  local import_args
   if flag == "--disk" then
-    local dir = repo.find_package_disk()
-    if not dir then
-      ui.print("No package disk found in an attached drive.", "error")
-      return
-    end
-    source = pkg.disk_source(dir)
+    import_args = { from = "disk" }
   elseif flag == "--tag" and tag then
-    source = pkg.github_source(tag)
+    import_args = { from = "tag", tag = tag }
   elseif flag == "--latest" then
-    source = pkg.github_source()
+    import_args = { from = "latest" }
   else
     print_usage()
     return
   end
-  local stored, err = repo.import(source, ui.print)
-  if not stored then
-    ui.print(err, "error")
-    return
+  ui.print("Importing on " .. connection.describe .. "...", "dim")
+  local result, err = call("import", import_args)
+  if not result then
+    error(tostring(err), 0)
   end
-  check_storage()
+  for _, line in ipairs(result.log or {}) do
+    ui.print(line)
+  end
+  ui.print("Stored " .. result.stored .. " package(s)"
+    .. (result.failed > 0 and (", " .. result.failed .. " failed.") or "."),
+    result.failed > 0 and "warn" or "ok")
+  show_problem()
 end
 
-local function remove_package(name)
-  local ok, err = repo.remove(name)
-  if not ok then
-    ui.print(err, "error")
-    return
+local function allow(name, groups)
+  local unknown = find_unknown_groups(groups)
+  if unknown and #unknown > 0 then
+    error("No such group in the domain: " .. table.concat(unknown, ", "), 0)
   end
-  ui.print("Removed " .. name .. ".", "ok")
-  check_storage()
+  change("rule_set", { name = name, groups = groups },
+    name .. " is now limited to: " .. table.concat(groups, ", "))
 end
 
 local command = args[1]
 if command == nil then
-  import("pkgserver_manager").run()
+  import("pkgserver_manager").run(connection)
 elseif command == "status" then
   show_status()
 elseif command == "disks" then
   show_disks()
 elseif command == "storage" and args[2] == nil then
-  show_storage()
-elseif not is_admin() then
-  return
+  print(describe_storage(load_overview().storage))
+elseif command == "storage" and (args[2] == "computer" or args[2] == "disks") then
+  change("storage_set", { storage = args[2] }, describe_storage(args[2]))
 elseif command == "import" then
   import_packages(args[2], args[3])
 elseif command == "allow" and args[3] then
   allow(args[2], { table.unpack(args, 3) })
 elseif command == "public" and args[2] then
-  repo.set_rule(args[2], nil)
-  ui.print(args[2] .. " is now public.", "ok")
+  change("rule_set", { name = args[2] }, args[2] .. " is now public.")
 elseif command == "remove" and args[2] then
-  remove_package(args[2])
-elseif command == "storage" then
-  set_storage(args[2])
+  change("remove", { name = args[2] }, "Removed " .. args[2] .. ".")
 else
   print_usage()
 end

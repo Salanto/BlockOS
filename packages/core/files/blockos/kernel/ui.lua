@@ -290,23 +290,44 @@ function ui.bar(y, text)
   ui.center(y, text, "bar_text", "bar")
 end
 
+-- Columns one footer hint takes ("k Label  ").
+local function hint_width(hint)
+  return #hint[1] + #hint[2] + 3
+end
+
 --- Key hints on the bottom row, e.g. { { "Enter", "Select" }, { "q", "Quit" } }.
 -- Keys are highlighted; hints that do not fit are left out.
 -- @tparam {table...} hints
 -- @tparam[opt] string right Text for the right end (e.g. a countdown).
-function ui.footer(hints, right)
+-- @tparam[opt] table more A hint shown last when some do not fit, e.g. { "?", "More" }.
+function ui.footer(hints, right, more)
   local width, height = ui.size()
   ui.fill(1, height, width, 1, "bg")
-  local x = 1
   local limit = width - (right and #right + 1 or 0)
+  local total = 0
   for _, hint in ipairs(hints) do
-    local key, label = hint[1], " " .. hint[2] .. "  "
-    if x + #key + #label - 1 > limit then
+    total = total + hint_width(hint)
+  end
+  -- When not every hint fits, keep room for `more` (e.g. "? More") so the hidden ones
+  -- can still be found.
+  local is_cut = more and total > limit
+  if is_cut then
+    limit = limit - hint_width(more)
+  end
+  local x = 1
+  local function draw(hint)
+    ui.text_at(x, height, hint[1], "key")
+    ui.text_at(x + #hint[1], height, " " .. hint[2] .. "  ", "dim")
+    x = x + hint_width(hint)
+  end
+  for _, hint in ipairs(hints) do
+    if x + hint_width(hint) - 1 > limit then
       break
     end
-    ui.text_at(x, height, key, "key")
-    ui.text_at(x + #key, height, label, "dim")
-    x = x + #key + #label
+    draw(hint)
+  end
+  if is_cut then
+    draw(more)
   end
   if right then
     ui.text_at(width - #right + 1, height, right, "dim")
