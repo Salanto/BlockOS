@@ -117,9 +117,9 @@ function tab_app.run(spec)
     end
     ui.footer({ { "any key", "Back" } })
     while true do
-      local event, value = import("events").pull()
+      local event, pressed = import("events").pull()
       if event == "char" then
-        return value
+        return pressed
       elseif event == "key" or event == "mouse_click" then
         return nil
       end
