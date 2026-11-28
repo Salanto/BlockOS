@@ -256,7 +256,11 @@ minutes marks the service `failed`. `condition` returning false marks it `n/a`.
   that move, resize, minimise and maximise, `wm`; desktop icons; right-click menus; toasts;
   Ctrl shortcuts for everything; basic computers and small screens get maximised windows).
   It draws into one off-screen buffer (no flicker) and only the window in front writes to
-  the screen directly. Without it, advanced devices get a nested multishell and basic
+  the screen directly. Accessibility: every text pair in the desktop roles has a contrast
+  of 4.5:1 or more with CC's palette (greyscale too), no state is shown by colour alone
+  (pointer glyphs, `_`, `!`/`*`), the tray and window menu work by keyboard. Wallpapers
+  (`wallpaper`) draw at 2x3 teletext blocks per cell. Without it, advanced devices get a
+  nested multishell and basic
   ones a plain shell. Logout drops the whole session, including tabs. A desktop crash falls
   back to the plain session. The desktop is the one place where usability beats "minimal":
   it stays optional, and everything still works from the keyboard on a basic computer.

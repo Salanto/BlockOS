@@ -64,7 +64,8 @@ end
 function menus.popup(items, x, y, area_w, area_h)
   local width = MIN_WIDTH
   for _, item in ipairs(items) do
-    width = math.max(width, #(item.label or "") + 2)
+    local shortcut = item.shortcut and (#item.shortcut + 2) or 0
+    width = math.max(width, #(item.label or "") + 3 + shortcut)
   end
   local menu = { items = items, header = {}, w = width, scroll = 0 }
   place(menu, x, y, area_w, area_h)
@@ -127,7 +128,7 @@ end
 function menus.set_query(menu, query)
   menu.query = query
   menu.header = { { text = " " .. menu.user, role = "title" },
-    { text = " Search: " .. query .. "_", role = "menu_dim" } }
+    { text = " Search: " .. query .. "_", role = "panel_text" } }
   menu.items = menus.start_items(menu.apps, query, menu.footer)
   menu.h = math.min(#menu.header + #menu.items, menu.area_h)
   place(menu, 1, menu.area_h - menu.h + 1, menu.area_w, menu.area_h)
@@ -138,30 +139,43 @@ end
 
 --- Draw a menu on the current terminal.
 -- @tparam table menu
+-- One item's line: a pointer marks the selected one (not colour alone), a shortcut sits
+-- at the right end.
+local function item_text(item, is_selected, width)
+  local mark = is_selected and (ui.GLYPHS.pointer .. " ") or "  "
+  if item.is_header then
+    mark = " "
+  end
+  local shortcut = item.shortcut and (item.shortcut .. " ") or ""
+  local label = ui.fit(mark .. item.label, width - #shortcut)
+  return ui.pad(label, width - #shortcut) .. shortcut
+end
+
 function menus.draw(menu)
   for row, line in ipairs(menu.header) do
     ui.text_at(menu.x, menu.y + row - 1, ui.pad(ui.fit(line.text, menu.w), menu.w),
-      line.role == "title" and "title" or "menu_dim", "panel")
+      line.role, "panel")
   end
   local top = menu.y + #menu.header
   for row = 1, list_height(menu) do
     local index = menu.scroll + row
     local item = menu.items[index]
     local y = top + row - 1
-    local text, role, background = "", "menu_text", "menu"
+    local text, role, background = string.rep(" ", menu.w), "menu_text", "menu"
     if item and item.is_separator then
       text = string.rep(ui.GLYPHS.rule, menu.w)
       role = "menu_dim"
     elseif item then
-      text = item.is_header and (" " .. item.label) or ("  " .. item.label)
+      local is_selected = index == menu.selected
+      text = item_text(item, is_selected, menu.w)
       if item.is_header or item.is_disabled then
         role = "menu_dim"
       end
-      if index == menu.selected then
-        role, background = "selected_text", "selected"
+      if is_selected then
+        role, background = "menu_selected_text", "menu_selected"
       end
     end
-    ui.text_at(menu.x, y, ui.pad(ui.fit(text, menu.w), menu.w), role, background)
+    ui.text_at(menu.x, y, text, role, background)
   end
 end
 

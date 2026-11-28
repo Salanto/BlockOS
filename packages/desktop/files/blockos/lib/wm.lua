@@ -9,11 +9,13 @@
 
 local wm = {}
 
-wm.MIN_WIDTH = 14
+wm.MIN_WIDTH = 16
 wm.MIN_HEIGHT = 4
 --- The buttons at the right end of a title bar, from the left.
 wm.BUTTONS = { "minimise", "maximise", "close" }
 wm.BUTTON_WIDTH = 3
+--- Columns between maximise and close, so a slip does not close the window.
+wm.CLOSE_GAP = 1
 
 --- A new window manager for a desktop area.
 -- @tparam number width
@@ -63,7 +65,8 @@ function wm.add(state, win)
   local h = math.max(math.floor(state.height * 0.75), math.min(wm.MIN_HEIGHT, state.height))
   local step = state.cascade % 4
   state.cascade = state.cascade + 1
-  win.x, win.y, win.w, win.h = 2 + step * 2, 1 + step, w, h
+  -- Three columns per step keep the title of the window behind readable.
+  win.x, win.y, win.w, win.h = 2 + step * 3, 1 + step, w, h
   fit(state, win)
   win.restore = { x = win.x, y = win.y, w = win.w, h = win.h }
   win.is_maximised = false
@@ -194,7 +197,26 @@ end
 -- @treturn number x of its first column
 function wm.button_x(win, button)
   local at = index_of(wm.BUTTONS, button)
-  return win.x + win.w - (#wm.BUTTONS - at + 1) * wm.BUTTON_WIDTH
+  local x = win.x + win.w - (#wm.BUTTONS - at + 1) * wm.BUTTON_WIDTH
+  if button ~= "close" then
+    x = x - wm.CLOSE_GAP
+  end
+  return x
+end
+
+--- Columns the title bar buttons take.
+-- @treturn number
+function wm.buttons_width()
+  return #wm.BUTTONS * wm.BUTTON_WIDTH + wm.CLOSE_GAP
+end
+
+--- Where the resize handle is: the corner of the window's shadow, just outside its
+-- bottom-right cell (so it never covers the program's screen).
+-- @tparam table win
+-- @treturn number x
+-- @treturn number y
+function wm.resize_corner(win)
+  return win.x + win.w, win.y + win.h
 end
 
 --- What is at a point of the desktop area: the front-most window there and the part hit.
@@ -207,6 +229,10 @@ end
 function wm.hit(state, x, y)
   for index = #state.stack, 1, -1 do
     local win = state.stack[index]
+    local corner_x, corner_y = wm.resize_corner(win)
+    if not win.is_minimised and not win.is_maximised and x == corner_x and y == corner_y then
+      return win, "resize"
+    end
     local is_inside = not win.is_minimised and x >= win.x and x < win.x + win.w
       and y >= win.y and y < win.y + win.h
     if is_inside then
@@ -218,9 +244,6 @@ function wm.hit(state, x, y)
           end
         end
         return win, "title"
-      end
-      if not win.is_maximised and x == win.x + win.w - 1 and y == win.y + win.h - 1 then
-        return win, "resize"
       end
       return win, "content"
     end

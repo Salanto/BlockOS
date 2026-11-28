@@ -78,8 +78,12 @@ return function(t)
     t.eq(win, b)
     t.eq(part, "close")
     win, part = wm.hit(state, b.x + b.w - 1, b.y + b.h - 1)
+    t.eq(part, "content", "the window's last cell belongs to the program")
+    win, part = wm.hit(state, wm.resize_corner(b))
     t.eq(win, b)
-    t.eq(part, "resize")
+    t.eq(part, "resize", "the shadow's corner resizes")
+    t.ok(wm.button_x(b, "close") - (wm.button_x(b, "maximise") + wm.BUTTON_WIDTH)
+      == wm.CLOSE_GAP, "a gap before the close button")
     win, part = wm.hit(state, a.x, a.y + 2) -- only A is there
     t.eq(win, a)
     t.eq(part, "content")
@@ -114,20 +118,25 @@ return function(t)
   t.it("the taskbar has Start, the windows and the tray", function()
     local import = t.fresh_import()
     local taskbar = import("taskbar")
-    local items = taskbar.layout(51, { { title = "Terminal" }, { title = "Mail" } },
-      { notices = 2, clock = "14:05" })
+    local items = taskbar.layout(51,
+      { { title = "Terminal" }, { title = "Mail", is_minimised = true } },
+      { problems = 1, messages = 2, clock = "14:05" })
     t.eq(items[1].target, "start")
     t.eq(items[2].target.title, "Terminal")
     t.eq(items[3].target.title, "Mail")
+    t.ok(items[3].text:find("_Mail"), "a minimised window is marked, not only coloured")
     t.eq(items[#items - 1].target, "clock")
     t.eq(items[#items].target, "notices")
+    t.ok(items[#items].text:find("!1") and items[#items].text:find("%*2"),
+      "problems and messages have their own marks: " .. items[#items].text)
+    t.ok(items[#items].is_problem)
     t.eq(taskbar.item_at(items, 2).target, "start")
 
     local many = {}
     for index = 1, 10 do
       many[index] = { title = "Window " .. index }
     end
-    items = taskbar.layout(39, many, { notices = 0, clock = "14:05" })
+    items = taskbar.layout(39, many, { problems = 0, messages = 0, clock = "14:05" })
     local found_more = false
     for _, item in ipairs(items) do
       found_more = found_more or item.target == "more"
@@ -193,6 +202,43 @@ return function(t)
     t.eq(#state.items, toasts.MAX - 1)
     t.ok(toasts.expire(state, toasts.SECONDS + 1))
     t.eq(#state.items, 0)
+
+    t.ok(toasts.duration(string.rep("x", 60)) > toasts.duration("short"),
+      "longer text stays longer")
+    toasts.push(state, "Disk full", 0, "warn")
+    toasts.expire(state, 10000)
+    t.eq(#state.items, 1, "a problem stays until dismissed")
+    t.ok(toasts.clear(state))
+  end)
+
+  t.it("the wallpaper draws two colours per cell from a 2x3 picture", function()
+    local import = t.fresh_import()
+    local wallpaper = import("wallpaper")
+    local char, fg, bg = wallpaper.cell({ 1, 1, 1, 1, 1, 1 })
+    t.eq(char:byte(), 128, "one colour: an empty teletext cell")
+    t.eq(bg, 1)
+    char, fg, bg = wallpaper.cell({ 2, 2, 1, 1, 1, 1 })
+    t.eq(char:byte(), 128 + 1 + 2, "top row in the text colour")
+    t.eq(fg, 2)
+    t.eq(bg, 1)
+    local rows = wallpaper.render("meadow", 51, 18)
+    t.eq(#rows, 18)
+    t.eq(#rows[1][1], 51)
+    t.eq(#rows[18][3], 51)
+    t.ok(wallpaper.meadow(0, 0, 102, 54):find("sky"), "sky at the top")
+    t.ok(wallpaper.meadow(60, 53, 102, 54):find("hill"), "the hill at the bottom")
+  end)
+
+  t.it("window titles are numbered and the hint fits the device", function()
+    local import = t.fresh_import()
+    local desktop = import("desktop")
+    local windows = { { title = "Terminal" }, { title = "Terminal 2" } }
+    t.eq(desktop.unique_title("Terminal", windows), "Terminal 3")
+    t.eq(desktop.unique_title("Mail", windows), "Mail")
+    t.ok(desktop.hint_text(true, 60):find("Right%-click"))
+    t.ok(not desktop.hint_text(false, 60):find("click"), "no mouse words without a mouse")
+    local short = desktop.hint_text(false, 20)
+    t.ok(#short <= 20 and short:sub(-1) ~= " ", "cut at a word: " .. short)
   end)
 
   t.it("the desktop can be switched off per computer", function()
@@ -208,6 +254,9 @@ return function(t)
   t.it("runs a session: a window, the taskbar, Start by mouse, Ctrl+W closes", function()
     local import = t.fresh_import()
     local desktop = import("desktop")
+    desktop.runner_path = function()
+      return "/" .. fs.combine(t.repo, "packages/desktop/files/blockos/lib/desktop_app.lua")
+    end
     local screen = window.create(term.current(), 1, 1, 51, 19, false)
     local previous = term.redirect(screen)
     local lines = {}
@@ -244,6 +293,16 @@ return function(t)
         ctrl(keys.w)
         sleep(0.2)
         lines.closed = screen.getLine(19)
+        desktop.open("nosuchapp", "Broken") -- an app that cannot start
+        sleep(0.3)
+        lines.broken = screen_text()
+        os.queueEvent("key", keys.leftCtrl, false) -- Ctrl alone must not close it
+        os.queueEvent("key_up", keys.leftCtrl)
+        sleep(0.1)
+        lines.still_broken = screen.getLine(19)
+        ctrl(keys.n) -- notices and the clock, by keyboard
+        sleep(0.2)
+        lines.notices = screen_text()
       end)
     term.redirect(previous)
     t.ok(ok, tostring(err))
@@ -256,5 +315,9 @@ return function(t)
     t.ok(lines.after_click:find("\n.?>"), "still there after a click:\n" .. lines.after_click)
     t.ok(lines.start:find("Search"), "the Start menu opened")
     t.ok(not lines.closed:find("Terminal"), "closed: " .. lines.closed)
+    t.ok(lines.broken:find("Broken stopped"), "a failing app keeps its window:\n" .. lines.broken)
+    t.ok(lines.still_broken:find("Broken"), "Ctrl alone does not close it: " .. lines.still_broken)
+    t.ok(lines.notices:find("Minecraft time"), "Ctrl+N lists the clock and notices:\n"
+      .. lines.notices)
   end)
 end

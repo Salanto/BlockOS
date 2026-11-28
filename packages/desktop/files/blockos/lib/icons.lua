@@ -40,7 +40,7 @@ function icons.draw(items, selected)
     local pad = math.floor((icons.CELL_WIDTH - 1 - #label) / 2)
     local role, background = "desktop_text", "desktop"
     if index == selected then
-      role, background = "selected_text", "selected"
+      role, background = "menu_selected_text", "menu_selected"
     end
     ui.text_at(item.x + pad, item.y + 1, label, role, background)
   end
