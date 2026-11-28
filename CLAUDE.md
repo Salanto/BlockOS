@@ -182,7 +182,8 @@ network from any computer and never depend on it (installing tools must not star
 (`alerts-protocol`, `alerts-hub`, `alerts-tools`).
 
 Shared kernel/lib helpers worth knowing before writing another copy: `events` (per-coroutine
-event buffering), `lock`, `diskstore` (data on disk drives, spilling to the next one),
+event buffering), `lock`, `diskstore` (data on disk drives, spilling to the next one;
+`diskstore.claim` takes blank floppies for one server by label prefix: `MAIL-`, `PKG-`),
 `notices`, `ui.checklist` (let people tick from what exists instead of typing names),
 `alerts` (`alerts.raise`: tell the network's alert hub something needs
 attention; it routes to Discord, webhooks, mail, computers), `tab_app` (tabbed screens; when a
@@ -340,8 +341,9 @@ Peer liveness uses the local receive time, never the sender's clock.
   drive (wired-modem drives included) plus the local disk, the computer first unless
   `blockos.pkg_server.storage = "disks"` (`pkgserver storage disks`: disks first, the service
   moves packages off the computer whenever a disk has room and keeps a `pkg_server` warn notice
-  while it cannot; disks holding packages get the label `pkgs: <names>`, players' own labels
-  stay); `pkgserver` alone is the manager (`pkgserver_manager`, tab_app);
+  while it cannot; the server claims every blank floppy (no label, no files,
+  `diskstore.claim`) and uses only its own disks, labelled `PKG-<names>`);
+  `pkgserver` alone is the manager (`pkgserver_manager`, tab_app);
   `pkgserver allow <name> <group...>` restricts a package. Every `pkg`
   command (including `pkg update`, which replaced `update`;
   `update` stays as an alias) uses a package server when one is found: `--server[=name]`, else

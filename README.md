@@ -169,8 +169,10 @@ only while you are logged in and never change the computer's own settings.
 
 **Mail.** Install `mail-server` on a computer with disk drives (the domain controller's computer
 is fine, it is allowed next to it). `pkg install` waits until a floppy is in a drive; it needs
-one of its own (a BlockOS install disk doesn't count). Mailboxes live on the floppies, never on the computer, and
-move to the next disk when one is full. Players install `mail-tools` and `mail-client`. `mail`
+one of its own (a BlockOS install disk doesn't count). The mail server claims every blank floppy
+(no label, no files) and labels it `MAIL-1`, `MAIL-2`, ..., so you can see what is on it; disks
+with anything else on them are left alone. Mailboxes live on its disks, never on the computer,
+and move to the next disk when one is full. Players install `mail-tools` and `mail-client`. `mail`
 opens the mail app: folders (Inbox, Sent) on the left, the messages at the top, the selected one
 below (on pocket computers one screen after the other); `n` writes, `r` answers, `d` deletes.
 `mail send bob the iron farm is jammed` still works from scripts, and `mail send miners ...`
@@ -245,9 +247,10 @@ in Get apps). Without a domain, `pkg` uses GitHub when it finds no server.
 
 `pkgserver` on its own opens the manager (full screen, like `dsa`): a Packages tab (import,
 limit to groups by ticking them, move to another disk, remove) and a Disks tab (each disk with
-its drive, free space and packages; switch between disks first and computer first). Floppies
-holding packages are labelled with what is on them (`pkgs: core, net +3`), so hovering the item
-in-game tells you; a label you gave a floppy yourself is kept. `pkgserver disks` prints the same
+its drive, free space and packages; switch between disks first and computer first). The package
+server claims every blank floppy (no label, no files) and labels its disks with what is on them
+(`PKG-core, net +3`), so hovering the item in-game tells you; disks with anything else on them
+are never used. `pkgserver disks` prints the same
 per disk.
 
 `pkg-server-tools` works from any computer: `pkgserver` manages the package server `pkg` uses

@@ -27,7 +27,7 @@ requirements.CHECKS = {
     check = function() return requirements.env.has_disk() end,
     wait = true,
     message = "keeps its data on floppy disks, not on this computer. Attach a disk drive "
-      .. "(next to it or on a wired modem) and put a floppy disk in it.",
+      .. "(next to it or on a wired modem) and put an empty floppy disk in it.",
   },
   domain = {
     check = function() return requirements.env.is_joined() end,
