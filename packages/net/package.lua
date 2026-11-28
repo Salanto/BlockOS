@@ -5,4 +5,9 @@ return {
   kind = "base",
   description = "Modems, hostname, peer discovery (built on rednet)",
   depends = { core = ">=0.1.0-0" },
+  category = "System",
+  apps = {
+    { command = "peers", title = "Peers", keep_open = true,
+      description = "Devices this computer can see" },
+  },
 }

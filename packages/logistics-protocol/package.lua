@@ -14,4 +14,5 @@ return {
     { name = "logistics-users", default = "everyone",
       description = "May look at storage and request items." },
   },
+  category = "Storage",
 }

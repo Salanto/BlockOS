@@ -6,4 +6,5 @@ return {
   description = "Logistics library: the merged view and levels (used by node and controller)",
   depends = { ["logistics-protocol"] = ">=0.1.0-0", ["alerts-protocol"] = ">=0.1.0-0" },
   optional = true,
+  category = "Storage",
 }

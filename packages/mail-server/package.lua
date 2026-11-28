@@ -8,4 +8,5 @@ return {
   optional = true,
   -- pkg install waits for a floppy and says a domain is needed (see requirements.lua).
   requires = { "disk", "domain" },
+  category = "Communication",
 }

@@ -6,4 +6,5 @@ return {
   description = "Logistics boards (list and wall), redstone reactions and low-stock notices",
   depends = { ["logistics-protocol"] = ">=0.1.0-0" },
   optional = true,
+  category = "Storage",
 }

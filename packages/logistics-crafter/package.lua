@@ -7,4 +7,5 @@ return {
   depends = { ["logistics-node"] = ">=0.1.0-0" },
   optional = true,
   replaces = { "logistics-crafting" },
+  category = "Storage",
 }

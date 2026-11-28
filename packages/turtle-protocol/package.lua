@@ -10,4 +10,5 @@ return {
   roles = {
     { name = "turtle-drivers", default = "everyone", description = "May drive turtles remotely." },
   },
+  category = "Turtles",
 }

@@ -11,4 +11,5 @@ return {
     ["players-protocol"] = ">=0.1.0-0", -- follow: where the player is
   },
   optional = true,
+  category = "Turtles",
 }

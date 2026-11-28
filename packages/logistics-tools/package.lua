@@ -6,4 +6,9 @@ return {
   description = "The logistics command, full-screen tool and map",
   depends = { ["logistics-protocol"] = ">=0.1.0-0" },
   optional = true,
+  category = "Storage",
+  apps = {
+    { command = "logistics", title = "Logistics",
+      description = "Storage, requests, levels and alarms" },
+  },
 }

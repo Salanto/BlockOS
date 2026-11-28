@@ -6,4 +6,5 @@ return {
   description = "New-mail notices, sound and the blockos_mail event",
   depends = { ["mail-protocol"] = ">=0.1.0-0", domain = ">=0.1.0-0" },
   optional = true,
+  category = "Communication",
 }

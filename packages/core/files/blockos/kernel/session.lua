@@ -1,8 +1,9 @@
 --- The interactive session: login screen, the user's shell, back to login.
 --
--- There is one code path for every device. On advanced devices the user gets a
--- nested multishell, so every tab they open belongs to the session and is
--- closed on logout. Basic devices get a plain shell.
+-- There is one code path for every device. With the desktop package every device
+-- gets the desktop (top bar, launcher, app switching). Without it, advanced devices
+-- get a nested multishell, so every tab they open belongs to the session and is
+-- closed on logout, and basic devices a plain shell.
 --
 -- Login hooks (session.set_login_hook) add to a user's session: the domain package
 -- fetches the user's roaming profile, whose apps open in tabs (advanced devices) or
@@ -218,6 +219,18 @@ end
 -- @treturn function function(apps) runs the shell until it exits.
 function session.default_shell(shell)
   return function(apps)
+    -- The desktop package (optional) gives every device a top bar, an app launcher
+    -- and switching between apps; it can be switched off per computer.
+    local has_desktop, desktop = pcall(import, "desktop")
+    if has_desktop and desktop.is_enabled() then
+      local ok, err = pcall(desktop.run, shell, apps)
+      if ok then
+        return
+      end
+      -- A broken desktop must not end the session: carry on with the plain shell.
+      log.error("session", "desktop failed: %s", tostring(err))
+      apps = nil
+    end
     -- Decided by the device type only: the rom's own multishell can be turned
     -- off in settings, but the program is always there on advanced devices.
     if device.is_advanced() then

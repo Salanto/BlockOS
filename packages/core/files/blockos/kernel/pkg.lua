@@ -329,6 +329,10 @@ local function plan_tree(new_packages, current, root, removed)
       roles = manifest.roles, -- directory roles for managed mode (see the domain's roles.lua)
       kind = manifest.kind,
       companions = manifest.companions,
+      -- shown by the apps launcher (desktop): what the package is and the apps it adds
+      description = manifest.description,
+      category = manifest.category,
+      apps = manifest.apps,
       files = files,
     }
     manifests[manifest.name] = manifest

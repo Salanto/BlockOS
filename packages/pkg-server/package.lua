@@ -6,4 +6,5 @@ return {
   description = "Package server: stores packages on this computer and disk drives, serves them",
   depends = { net = ">=0.1.0-0" },
   optional = true,
+  category = "Admin",
 }

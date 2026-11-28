@@ -7,4 +7,9 @@ return {
   depends = { net = ">=0.1.0-0", ["turtle-protocol"] = ">=0.1.0-0" },
   optional = true,
   replaces = { "turtle-driver" },
+  category = "Turtles",
+  apps = {
+    { command = "remote list", title = "Turtles", keep_open = true,
+      description = "Turtles in the domain (drive one: remote <name>)" },
+  },
 }

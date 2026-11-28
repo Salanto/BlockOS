@@ -241,6 +241,8 @@ function repo.store(raw)
     exclusive = manifest.exclusive,
     kind = manifest.kind,
     description = manifest.description,
+    category = manifest.category,
+    apps = manifest.apps,
     size = #raw,
     sum = pkg.checksum(raw),
   }

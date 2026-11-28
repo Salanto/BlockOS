@@ -6,4 +6,5 @@ return {
   description = "Join a domain: logins, name lookups, computer roles, remote admin",
   depends = { ["domain-protocol"] = ">=0.1.0-0" },
   optional = true,
+  category = "Admin",
 }
