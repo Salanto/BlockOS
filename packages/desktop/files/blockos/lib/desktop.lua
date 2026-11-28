@@ -265,6 +265,37 @@ function desktop.run(parent_shell, start_apps)
 
   -- Drawing -----------------------------------------------------------------
 
+  -- Is a cell covered by a window below this one (whose colours we do not know)?
+  local function is_covered_below(win, x, y)
+    for _, other in ipairs(state.stack) do
+      if other == win then
+        return false
+      end
+      local is_inside = not other.is_minimised and x >= other.x and x < other.x + other.w
+        and y >= other.y and y < other.y + other.h
+      if is_inside then
+        return true
+      end
+    end
+    return false
+  end
+
+  -- Round a title bar corner: its outer dot (1 top-left, 2 top-right) shows the wallpaper
+  -- behind, the rest the title bar's colour. Skipped over another window.
+  local function round_corner(win, x, dot, role)
+    local canvas = backdrop and backdrop.canvas
+    if not canvas or is_covered_below(win, x, win.y) then
+      return
+    end
+    local colour = ui.theme()[role]
+    local dots = { colour, colour, colour, colour, colour, colour }
+    local dot_x = (x - 1) * 2 + (dot == 2 and 1 or 0)
+    dots[dot] = pixels.get(canvas, dot_x, (win.y - 1) * 3) or colour
+    local char, fg, bg = pixels.cell(dots)
+    term.setCursorPos(x, win.y)
+    term.blit(char, colours.toBlit(fg), colours.toBlit(bg))
+  end
+
   local function draw_frame(win, is_focused)
     local role, background = "window_inactive_text", "window_inactive"
     local close_role, close_background = role, background
@@ -273,14 +304,18 @@ function desktop.run(parent_shell, start_apps)
       close_role, close_background = "window_close_text", "window_close"
     end
     -- A pointer marks the window in front (not colour alone); a status shows key modes.
+    -- The first cell stays empty: it is a rounded corner.
     local mark = is_focused and (ui.GLYPHS.pointer .. " ") or "  "
     local title = win.status or win.title
-    local room = win.w - wm.buttons_width() - 2
-    ui.text_at(win.x, win.y, ui.pad(mark .. ui.fit(title, room), win.w), role, background)
+    local room = win.w - wm.buttons_width() - 3
+    ui.text_at(win.x, win.y, ui.pad(" " .. mark .. ui.fit(title, room), win.w), role,
+      background)
     ui.text_at(wm.button_x(win, "minimise"), win.y, " - ", role, background)
     ui.text_at(wm.button_x(win, "maximise"), win.y, win.is_maximised and " = " or " + ", role,
       background)
     ui.text_at(wm.button_x(win, "close"), win.y, " x ", close_role, close_background)
+    round_corner(win, win.x, 1, background)
+    round_corner(win, win.x + win.w - 1, 2, close_background)
   end
 
   local function big_clock_text()
@@ -328,10 +363,11 @@ function desktop.run(parent_shell, start_apps)
       if not win.is_minimised and not win.is_maximised then
         local left, top = (win.x - 1) * 2, (win.y - 1) * 3
         local right, bottom = (win.x + win.w - 1) * 2, (win.y + win.h - 1) * 3
-        for x = left - 1, right - 1 do
+        -- The outline stops short of the rounded corners.
+        for x = left + 1, right - 2 do
           dot(x, top - 1, theme.window_outline)
         end
-        for y = top, bottom - 1 do
+        for y = top + 1, bottom - 1 do
           dot(left - 1, y, theme.window_outline)
         end
         for y = top + 1, bottom do

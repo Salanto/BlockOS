@@ -8,6 +8,7 @@
 -- are worked out again.
 --
 -- Dot coordinates start at 0; cell coordinates in draw() start at 1, like the terminal.
+-- Part of core so every screen can use it: the login logo, ui.meter, the desktop.
 -- @module pixels
 
 local pixels = {}
@@ -230,18 +231,21 @@ function pixels.overlay_set(canvas, overlay, x, y, colour)
   end
 end
 
---- Draw the canvas (and an overlay) on the current terminal from cell 1, 1. Rows the
--- overlay does not touch come from the canvas's cache.
+--- Draw the canvas (and an overlay) on the current terminal, its top-left at cell x, y
+-- (default 1, 1). Rows the overlay does not touch come from the canvas's cache.
 -- @tparam table canvas
 -- @tparam[opt] table overlay
-function pixels.draw(canvas, overlay)
+-- @tparam[opt=1] number x
+-- @tparam[opt=1] number y
+function pixels.draw(canvas, overlay, x, y)
+  x, y = x or 1, y or 1
   local rows = pixels.rows(canvas)
   for cy = 0, canvas.h - 1 do
     local row = rows[cy + 1]
     if overlay and overlay.rows[cy] then
       row = render_row(canvas, cy, overlay.dots)
     end
-    term.setCursorPos(1, cy + 1)
+    term.setCursorPos(x, y + cy)
     term.blit(row[1], row[2], row[3])
   end
 end

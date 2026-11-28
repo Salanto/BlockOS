@@ -44,6 +44,8 @@ local COLOUR_THEME = {
   selected_text = colours.black,
   logo_top = colours.lime,
   logo_side = colours.brown,
+  logo_top_shade = colours.green,
+  logo_speck = colours.grey,
   -- The desktop package: wallpaper, windows, taskbar, menus and icons. Every text pair
   -- has a contrast of at least 4.5:1 with CC's default palette (the accessibility review).
   desktop = colours.blue, -- labels on the wallpaper (white on blue 4.7)
@@ -124,6 +126,8 @@ local GREYSCALE_THEME = {
   selected_text = colours.black,
   logo_top = colours.white,
   logo_side = colours.lightGrey,
+  logo_top_shade = colours.lightGrey,
+  logo_speck = colours.grey,
   desktop = colours.grey,
   desktop_text = colours.white,
   window_title = colours.white,
@@ -409,14 +413,64 @@ function ui.footer(hints, right, more)
   end
 end
 
---- A small grass-block logo (6x3), drawn with background colours.
+-- The grass block in dots (12x9 dots = 6x3 cells): g grass, G darker grass, d dirt,
+-- s a speck in the dirt.
+local LOGO = {
+  "gGgggggGgggg",
+  "ggggGggggggG",
+  "gGgggggggGgg",
+  "gdgdggdgdggd",
+  "ddsddgdddsdd",
+  "dsdddddsdddd",
+  "ddddsdddddsd",
+  "dsddddsddddd",
+  "ddddddddsddd",
+}
+local LOGO_ROLES = { g = "logo_top", G = "logo_top_shade", d = "logo_side", s = "logo_speck" }
+
+--- A small grass-block logo (6x3 cells), drawn in dots (see pixels).
 -- @tparam number x
 -- @tparam number y
 function ui.logo(x, y)
-  ui.fill(x, y, 6, 1, "logo_top")
-  ui.fill(x, y + 1, 6, 2, "logo_side")
-  ui.fill(x + 1, y + 1, 1, 1, "logo_top")
-  ui.fill(x + 4, y + 1, 1, 1, "logo_top")
+  local pixels = import("pixels")
+  local theme = ui.theme()
+  local palette = {}
+  for letter, role in pairs(LOGO_ROLES) do
+    palette[letter] = theme[role]
+  end
+  local canvas = pixels.new(6, 3, theme.logo_side)
+  pixels.sprite(canvas, 0, 0, LOGO, palette)
+  pixels.draw(canvas, nil, x, y)
+end
+
+-- A cell whose left half (one dot column) is filled: teletext dots 1, 3 and 5.
+local HALF_CELL = string.char(128 + 1 + 4 + 16)
+
+--- A horizontal meter with half-cell steps (two dots per cell), e.g. disk space.
+-- @tparam number x
+-- @tparam number y
+-- @tparam number width Cells.
+-- @tparam number fraction 0 .. 1
+-- @tparam[opt="ok"] string fill_role
+-- @tparam[opt="faint"] string empty_role
+function ui.meter(x, y, width, fraction, fill_role, empty_role)
+  local theme = ui.theme()
+  local fill = colours.toBlit(theme[fill_role or "ok"])
+  local empty = colours.toBlit(theme[empty_role or "faint"])
+  local steps = math.floor(math.max(0, math.min(1, fraction)) * width * 2 + 0.5)
+  local text, fg, bg = {}, {}, {}
+  for cell = 1, width do
+    local filled = steps - (cell - 1) * 2 -- dots of this cell that are filled
+    if filled >= 2 then
+      text[cell], fg[cell], bg[cell] = " ", fill, fill
+    elseif filled == 1 then
+      text[cell], fg[cell], bg[cell] = HALF_CELL, fill, empty
+    else
+      text[cell], fg[cell], bg[cell] = " ", empty, empty
+    end
+  end
+  term.setCursorPos(x, y)
+  term.blit(table.concat(text), table.concat(fg), table.concat(bg))
 end
 
 local PANEL_MAX_WIDTH = 36

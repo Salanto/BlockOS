@@ -260,9 +260,10 @@ minutes marks the service `failed`. `condition` returning false marks it `n/a`.
   of 4.5:1 or more with CC's palette (greyscale too), no state is shown by colour alone
   (pointer glyphs, `_`, `!`/`*`), the tray and window menu work by keyboard. Wallpapers
   (`wallpaper`), icon pictures (`icons.SPRITES`, 6x6 dots), the large clock and one-dot
-  window outlines and shadows are drawn in dots (`pixels`: 2x3 teletext dots per cell; a
-  cached canvas plus an overlay that only re-works the rows it touches); text stays CC's
-  font. Without it, advanced devices get a
+  window outlines, shadows and rounded title corners are drawn in dots (`pixels`, a core
+  module any screen may use: 2x3 teletext dots per cell, a cached canvas plus an overlay
+  that only re-works the rows it touches; `ui.logo` and `ui.meter`, a bar in half-cell
+  steps, use it too); text stays CC's font. Without it, advanced devices get a
   nested multishell and basic
   ones a plain shell. Logout drops the whole session, including tabs. A desktop crash falls
   back to the plain session. The desktop is the one place where usability beats "minimal":
