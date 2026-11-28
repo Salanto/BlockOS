@@ -298,7 +298,9 @@ function desktop.run(parent_shell, start_apps)
   -- behind, the rest the title bar's colour. Skipped over another window.
   local function round_corner(win, x, dot, role)
     local canvas = backdrop and backdrop.canvas
-    if not canvas or is_covered_below(win, x, win.y) then
+    -- A maximised window meets the screen's edges: a rounded corner there would only
+    -- show a stray dot of wallpaper (e.g. in the red close button).
+    if not canvas or win.is_maximised or is_covered_below(win, x, win.y) then
       return
     end
     local colour = ui.theme()[role]

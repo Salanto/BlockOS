@@ -414,6 +414,7 @@ return function(t)
         ctrl(keys.enter) -- a new Terminal
         sleep(0.2)
         lines.terminal = screen.getLine(19)
+        lines.title = screen.getLine(1)
         lines.before_click = screen_text()
         os.queueEvent("mouse_click", 1, 10, 6) -- into the Terminal's content
         os.queueEvent("mouse_up", 1, 10, 6)
@@ -448,6 +449,10 @@ return function(t)
     t.ok(ok, tostring(err))
     t.ok(lines.empty:find("Start"), "the taskbar: " .. lines.empty)
     t.ok(lines.terminal:find("Terminal"), "a Terminal window: " .. lines.terminal)
+    -- A maximised window (a computer's screen) has square corners: a rounded one would
+    -- leave a stray wallpaper dot in the close button.
+    t.ok(lines.title:byte(1) < 128 and lines.title:byte(51) < 128,
+      "no teletext dot in the title bar's corners: " .. lines.title)
     -- The shell's prompt ("> ") is on screen, also after clicking into the window (the
     -- front window used to go blank when the desktop redrew). Column 1 may show the
     -- label of a desktop icon behind a window that starts at column 2.
