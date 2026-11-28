@@ -557,7 +557,9 @@ function desktop.run(parent_shell, start_apps)
       if keep_open then
         run_args[#run_args + 1] = "--keep"
       end
-      run_args[#run_args + 1] = title
+      -- The shell joins its arguments and splits them at spaces again: quote the title,
+      -- or "This computer" turns into the title "This" and a command "computer ...".
+      run_args[#run_args + 1] = '"' .. title:gsub('"', "'") .. '"'
       for _, word in ipairs(words) do
         run_args[#run_args + 1] = word
       end

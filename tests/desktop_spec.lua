@@ -428,7 +428,7 @@ return function(t)
         ctrl(keys.w)
         sleep(0.2)
         lines.closed = screen.getLine(19)
-        desktop.open("nosuchapp", "Broken") -- an app that cannot start
+        desktop.open("nosuchapp", "Broken app") -- cannot start; a title with a space
         sleep(0.3)
         lines.broken = screen_text()
         os.queueEvent("key", keys.leftCtrl, false) -- Ctrl alone must not close it
@@ -440,7 +440,7 @@ return function(t)
         lines.notices = screen_text()
         os.queueEvent("key", keys.backspace, false) -- close the notices
         sleep(0.1)
-        desktop.open("apps", "Apps")
+        desktop.open("apps", "All apps") -- a title with a space (once broke apps)
         sleep(0.5)
         lines.apps = screen_text()
       end)
@@ -460,7 +460,8 @@ return function(t)
     t.ok(lines.after_click:find("\n.?>"), "still there after a click:\n" .. lines.after_click)
     t.ok(lines.start:find("Search"), "the Start menu opened")
     t.ok(not lines.closed:find("Terminal"), "closed: " .. lines.closed)
-    t.ok(lines.broken:find("Broken stopped"), "a failing app keeps its window:\n" .. lines.broken)
+    t.ok(lines.broken:find("Broken app stopped"), "a failing app keeps its window:\n"
+      .. lines.broken)
     t.ok(lines.still_broken:find("Broken"), "Ctrl alone does not close it: " .. lines.still_broken)
     t.ok(lines.notices:find("Minecraft time"), "Ctrl+N lists the clock and notices:\n"
       .. lines.notices)
@@ -470,7 +471,8 @@ return function(t)
     for row in (lines.apps .. "\n"):gmatch("(.-)\n") do
       apps_rows[#apps_rows + 1] = row
     end
-    t.ok(apps_rows[1]:find("Apps") and apps_rows[1]:find("x"), "the title bar:\n" .. lines.apps)
+    t.ok(apps_rows[1]:find("All apps") and apps_rows[1]:find("x"), "the title bar:\n"
+      .. lines.apps)
     t.ok(apps_rows[2]:find("1 Apps") and apps_rows[2]:find("2 Get apps"),
       "the tabs right under the title bar:\n" .. lines.apps)
     t.ok(not lines.apps:find("Open apps and get new"), "the launcher lists itself:\n"
