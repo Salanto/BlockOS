@@ -43,11 +43,14 @@ manage.env = {
 function manage.status()
   local services, failed = {}, 0
   for _, service in ipairs(manage.env.services().list()) do
-    services[#services + 1] = {
-      name = service.name,
-      state = service.state,
-      last_error = service.last_error,
-    }
+    -- Services that do not apply to this device (n/a, e.g. turtle-only ones) are left out.
+    if service.state ~= "n/a" then
+      services[#services + 1] = {
+        name = service.name,
+        state = service.state,
+        last_error = service.last_error,
+      }
+    end
     if service.state == "failed" or service.state == "crashed" then
       failed = failed + 1
     end

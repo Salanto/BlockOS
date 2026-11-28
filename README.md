@@ -77,7 +77,7 @@ false` turns the desktop off on one computer.
 | Command | What it does |
 |---|---|
 | `blockos` | Status: version, device, hostname, services |
-| `blockos services` | List services and their state |
+| `blockos services` | List services and their state (`--all` adds those not for this device) |
 | `blockos start\|stop\|restart <service>` | Control a service (admins) |
 | `blockos log [lines]` | Show the system log |
 | `peers` | Other BlockOS devices on the network |

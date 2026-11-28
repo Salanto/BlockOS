@@ -19,6 +19,7 @@ return function(t)
             return {
               { name = "net", state = states.net },
               { name = "computer-config", state = states["computer-config"], last_error = "boom" },
+              { name = "turtle-info", state = "n/a" },
             }
           end,
           restart = function(name) states[name] = "running" return true end,
@@ -43,6 +44,7 @@ return function(t)
     t.ok(not handlers.reboot({ sender = 7 }, {}), "no login")
     local status = handlers.status(ROOT, {})
     t.eq(status.failed, 1)
+    t.eq(#status.services, 2, "services that do not apply here are left out")
     t.eq(status.packages.core, "0.5.0")
   end)
 
