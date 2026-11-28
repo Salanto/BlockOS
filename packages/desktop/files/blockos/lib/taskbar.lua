@@ -12,19 +12,13 @@ local taskbar = {}
 taskbar.START_LABEL = " Start "
 taskbar.MINIMISED_MARK = "_"
 local MAX_BUTTON_WIDTH = 12
--- Minecraft's day: the sun is up from 6:00 to 18:00.
-local DAY_START, DAY_END = 6, 18
 
---- The clock text; Minecraft time gets a sun or a moon so it is not taken for real time.
+--- The clock text: just the time, easy to read (the clock menu says which time it is).
 -- @tparam[opt] string kind "game" (Minecraft time) or "real" (the server's clock)
 -- @treturn string e.g. "14:05"
 function taskbar.clock_text(kind)
-  if kind == "real" then
-    return textutils.formatTime(os.time("local"), true)
-  end
-  local time = os.time()
-  local mark = (time >= DAY_START and time < DAY_END) and "\15" or "\7"
-  return mark .. " " .. textutils.formatTime(time, true)
+  local time = kind == "real" and os.time("local") or os.time()
+  return textutils.formatTime(time, true)
 end
 
 --- A window's button label.

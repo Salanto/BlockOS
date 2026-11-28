@@ -10,7 +10,8 @@ return {
   media_only = { "blockos/installer/", "blockos/loader.lua" },
   category = "System",
   apps = {
-    { command = "blockos status", title = "This computer", keep_open = true,
+    { command = "blockos status", title = "This computer", short_title = "Computer",
+      keep_open = true,
       description = "Version, disk use, services and notices" },
   },
 }
