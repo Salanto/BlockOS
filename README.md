@@ -185,7 +185,10 @@ every 5 minutes. In a domain, `domain setup alerts` limits who may change channe
 
 `pkg install pkg-server pkg-server-tools`, then `pkgserver import --latest`. Packages are kept
 on the computer itself until it is full, then on the floppies of attached disk drives (add as
-many as you like with wired modems). It registers itself in the domain,
+many as you like with wired modems). `pkgserver storage disks` turns that around: disks first,
+the computer only when every disk is full; packages on the computer move to a disk as soon as
+one has room (for example a new floppy), and a warning shows while they cannot.
+It registers itself in the domain,
 so other computers install and update from it right away: `pkg` uses a package server when it
 finds one (setting, domain record or the network) and GitHub otherwise (`--github` forces it).
 `pkgserver allow <name> <group>` limits a package to a group.

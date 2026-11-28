@@ -85,6 +85,95 @@ return function(t)
     t.ok(repo.scan().tool)
   end)
 
+  -- One drive and a stand-in for the computer's own disk, with a storage preference.
+  local function new_storage_repo(choice)
+    local import, repo = new_repo()
+    local disk = t.sandbox .. "/drive1"
+    local computer = t.sandbox .. "/computer"
+    fs.makeDir(computer)
+    repo.set_roots({ disk }, computer)
+    import("config").set(repo.STORAGE_SETTING, choice)
+    return import, repo, disk, computer
+  end
+
+  local function with_storage(choice, body)
+    local import, repo, disk, computer = new_storage_repo(choice)
+    local ok, err = pcall(body, import, repo, disk, computer)
+    settings.unset(repo.STORAGE_SETTING)
+    if not ok then
+      error(err, 0)
+    end
+  end
+
+  t.it("fills the computer first by default", function()
+    with_storage(nil, function(import, repo, _, computer)
+      repo.store(encode(import, "alpha", "1.0.0"))
+      t.eq(repo.scan().alpha.root, computer)
+      t.eq(repo.storage_problem(), nil, "no warning without a disk preference")
+      t.eq(repo.offload(), 0, "nothing moves without a disk preference")
+    end)
+  end)
+
+  t.it("with disks preferred, packages go to disks and move off the computer", function()
+    with_storage("computer", function(import, repo, disk)
+      repo.store(encode(import, "alpha", "1.0.0"))
+      repo.store(encode(import, "beta", "1.0.0"))
+      settings.set(repo.STORAGE_SETTING, "disks")
+      local moved, problem = repo.check_storage()
+      t.eq(moved, 2)
+      t.eq(problem, nil)
+      t.eq(repo.scan().alpha.root, disk)
+      t.eq(repo.scan().beta.root, disk)
+      t.ok(repo.read("alpha"), "moved package still readable")
+      repo.store(encode(import, "gamma", "1.0.0"))
+      t.eq(repo.scan().gamma.root, disk, "new packages go straight to disk")
+    end)
+  end)
+
+  t.it("warns while disks are full and offloads once one has room", function()
+    with_storage("disks", function(import, repo, disk, computer)
+      local disk_free = 0
+      repo.env.free = function(root)
+        return root == disk and disk_free or 1000000
+      end
+      repo.store(encode(import, "alpha", "1.0.0"))
+      t.eq(repo.scan().alpha.root, computer, "kept on the computer when disks are full")
+      local moved, problem = repo.check_storage()
+      t.eq(moved, 0)
+      t.ok(problem and problem:find("full"), "expected a disks-full warning")
+
+      disk_free = 1000000 -- a floppy with room was added
+      moved, problem = repo.check_storage()
+      t.eq(moved, 1)
+      t.eq(problem, nil)
+      t.eq(repo.scan().alpha.root, disk)
+      t.ok(not fs.exists(computer .. "/blockos-repo/alpha.pkg"), "computer copy removed")
+    end)
+  end)
+
+  t.it("warns when disks are preferred but no disk is there", function()
+    with_storage("disks", function(import, repo, disk, computer)
+      fs.delete(disk)
+      repo.store(encode(import, "alpha", "1.0.0"))
+      t.eq(repo.scan().alpha.root, computer)
+      local _, problem = repo.check_storage()
+      t.ok(problem and problem:find("no floppy"), "expected a no-disk warning")
+    end)
+  end)
+
+  t.it("an interrupted move leaves no duplicate behind", function()
+    with_storage("disks", function(import, repo, disk, computer)
+      repo.store(encode(import, "alpha", "1.0.0"))
+      t.eq(repo.scan().alpha.root, disk)
+      fs.makeDir(computer .. "/blockos-repo")
+      fs.copy(disk .. "/blockos-repo/alpha.pkg", computer .. "/blockos-repo/alpha.pkg")
+      fs.copy(disk .. "/blockos-repo/alpha.meta", computer .. "/blockos-repo/alpha.meta")
+      t.eq(repo.offload(), 0)
+      t.ok(not fs.exists(computer .. "/blockos-repo/alpha.pkg"), "duplicate removed")
+      t.ok(repo.read("alpha"))
+    end)
+  end)
+
   t.it("pkg installs from the server over rpc", function()
     local import, repo, rpc = new_repo()
     local core_files = { ["blockos/boot.lua"] = "-- boot", ["blockos/kernel/x.lua"] = "return 1" }
