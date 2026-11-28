@@ -4,6 +4,7 @@
 --   1-9 / Tab  switch tab     Up/Down/PgUp/PgDn, mouse  choose a row
 --   r          refresh        q                         quit
 --   Delete     the tab's "d" action; other letters run the tab's actions
+--   ?          every key of the tab (the footer shows "? More" when they do not fit)
 --
 -- A tab is { title, load() -> rows | nil, err, describe(row) -> text, role?(row),
 -- hints = { { key, label }... }, keys = { [char] = function(row, app) }, rowless? = {
@@ -14,6 +15,17 @@
 local ui = import("ui")
 
 local tab_app = {}
+
+-- Shown at the end of the footer when the tab's hints do not all fit.
+local MORE_HINT = { "?", "More" }
+
+-- Keys every tab has (listed on the keys screen).
+local GLOBAL_HINTS = {
+  { "Tab, 1-9", "Switch tab" },
+  { "Delete", "Same as d" },
+  { "r", "Refresh" },
+  { "q", "Quit" },
+}
 
 --- Run a tool until q.
 -- @tparam table spec { title = string | function, right? = string | function,
@@ -79,7 +91,39 @@ function tab_app.run(spec)
       hints[#hints + 1] = hint
     end
     hints[#hints + 1] = { "r", "Refresh" }
-    ui.footer(hints)
+    ui.footer(hints, nil, MORE_HINT)
+  end
+
+  -- Every key of the current tab, for when the footer cannot show them all. A key
+  -- pressed here is handled as if pressed on the tab (so "?" then "d" deletes).
+  local function show_keys()
+    local tab = tabs[app.tab]
+    ui.clear()
+    ui.header(1, "Keys: " .. tab.title)
+    local lines = {}
+    for _, hint in ipairs(tab.hints or {}) do
+      lines[#lines + 1] = hint
+    end
+    for _, hint in ipairs(GLOBAL_HINTS) do
+      lines[#lines + 1] = hint
+    end
+    local _, height = ui.size()
+    for index, hint in ipairs(lines) do
+      local y = index + 2
+      if y < height then
+        ui.text_at(2, y, ui.pad(hint[1], 8), "key")
+        ui.text_at(10, y, hint[2], "text")
+      end
+    end
+    ui.footer({ { "any key", "Back" } })
+    while true do
+      local event, pressed = import("events").pull()
+      if event == "char" then
+        return pressed
+      elseif event == "key" or event == "mouse_click" then
+        return nil
+      end
+    end
   end
 
   local function switch(index)
@@ -109,6 +153,11 @@ function tab_app.run(spec)
   while true do
     draw()
     local event, a, _, c = events.pull()
+    if event == "char" and a == "?" then
+      -- The key chosen on the keys screen counts as pressed here.
+      a = show_keys()
+      event = a and "char" or nil
+    end
     if event == "char" then
       local number = tonumber(a)
       if number then

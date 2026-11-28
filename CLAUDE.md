@@ -174,7 +174,9 @@ Every optional package has a manifest `kind` (checked by `pkg.check_kind` in the
 family's directory `roles` are declared), `library` (code several applications share, e.g.
 `logistics-hub`), `application` (services), `tools` (commands and screens: `<family>-tools`)
 and `bundle` (no files, only `depends`, e.g. `logistics`). A computer installs only the part it
-needs: a storage node gets `logistics-node`, not the tools. Families: domain (`domain-protocol`,
+needs: a storage node gets `logistics-node`, not the tools. Tools manage their server over the
+network from any computer and never depend on it (installing tools must not start a server);
+`pkg install` lists what comes along and marks services. Families: domain (`domain-protocol`,
 `domain`, `domain-tools`, `domain-controller`), logistics, mail (`mail-server`, `mail-client`,
 `mail-tools`), msg, turtle (`turtle-remote`, `turtle-tools`), pkg-server, alerts
 (`alerts-protocol`, `alerts-hub`, `alerts-tools`).
@@ -183,7 +185,8 @@ Shared kernel/lib helpers worth knowing before writing another copy: `events` (p
 event buffering), `lock`, `diskstore` (data on disk drives, spilling to the next one),
 `notices`, `ui.checklist` (let people tick from what exists instead of typing names),
 `alerts` (`alerts.raise`: tell the network's alert hub something needs
-attention; it routes to Discord, webhooks, mail, computers), `tab_app` (tabbed screens),
+attention; it routes to Discord, webhooks, mail, computers), `tab_app` (tabbed screens; when a
+tab's hints do not fit, the footer ends in `? More` and `?` lists every key),
 `discovery` (service lookup with a 60 s cache), `net.self_name`/`net.position`, service providers (`ctx.provide`, `services.await`).
 When the controller is unreachable, roles degrade open: stale role info is kept and roles open
 to everyone stay usable.
@@ -267,7 +270,7 @@ minutes marks the service `failed`. `condition` returning false marks it `n/a`.
 | `blockos.mail.notify` | event `new_mail` `{ to, from, unread }`, sent by the mail server to each computer the recipient is logged in at (found with the controller's `route`); `mail-client` checks it came from the mail server, updates the notice, queues the local event `blockos_mail` (from, unread) and plays the user's `blockos.mail.sound` (roaming). |
 | `blockos.msg`      | event `message` `{ ... }` (max 200 chars), direct or broadcast chat between computers (`msg` receives, `msg-tools` sends). |
 | `blockos.logistics.moves` | event `moves` `{ moves }`, pushed by a hub to computers that called `subscribe_moves` (wall boards; lease 60 s, renewed). |
-| `blockos.pkg`      | rpc. index (filtered by the caller's groups), fetch `{ name }` (raw .pkg), publish `{ raw }` (domain-admins). |
+| `blockos.pkg`      | rpc. index (filtered by the caller's groups), fetch `{ name }` (raw .pkg), publish `{ raw }` (domain-admins). Managing (`pkgserver` from any computer, schemas `pkg_remote.MANAGE_ARGS`): overview (anyone), rule_set `{ name, groups? }`, remove `{ name }`, move `{ name, place }`, storage_set `{ storage }`, label, import `{ from = latest \| tag \| disk, tag? }` (domain-admins in a domain, the server's local admin, open without a domain; never retried). |
 | `blockos.logistics` | rpc, served by the hub (the controller; a lone node only to its own terminal). status, alerts, catalog (with per-node counts), watches, nodes, storages (with node), moves `{ since? }` (with a `log` id that changes on restart), find_start, find_finish, request `{ item, count, output?, near? }` (near `{ x, y, z }`: the nearest depot, an output with a position, whose node has enough, else the nearest with some), depots `{ near? }`, recipes, jobs, craft `{ item, count }` (logistics-users); supply `{ node, item, count, target }` (a node's crafter: joined computers, open without a domain; carried through the ports into the machine `target`); outputs, watch, unwatch, watch_all, settings, test_sound, set_storage `{ storage, role?, label?, pos?, clear_pos?, forget? }`, forget_node, import_levels `{ node }` (logistics-admins or domain-admins). Open until `domain setup logistics`; a node whose role `logistics-node-<node>` exists is only visible to its members. Items and chests may be named by id, label or part of it; chests also as `node/name`. Found via the domain service record `logistics` / `logistics-<name>`, else rednet name. |
 | `blockos.logistics.node` | controller <-> nodes. Node -> controller event `report` `{ node, totals, blocks, moves, sources, poll_seconds }` every round (full state). Controller -> node rpc (never retried): request `{ item, count, output? }`, set_storage, find_start, find_finish, export_levels, and for ports port_hold `{ seconds? }`, to_port `{ item, count, port }`, from_port `{ port, item, count, output? }`, push_marker `{ port }` (one item into the port, so the controller can pair it with the main-cable inventory that changed), craft `{ item, count }` (when logistics-crafter runs there; reports then carry `crafting = { recipes, jobs }`). In a domain only joined computers may call a node (computer token). |
 | `blockos.remote`   | rpc, served by the `turtle-remote` service on joined turtles. info, act `{ action, slot? }` (domain users; only the actions listed in `turtle_remote.ACTIONS`, plus select). Never retried by the driver, so a lost answer cannot move a turtle twice. look `{ radius? }` (read-only, `turtle_vision`): blocks in front/up/down, and with an Advanced Peripherals Geo Scanner the layers around the turtle as world-axis offsets, plus the heading it worked out; the driver draws it ahead-up (`turtle_view`). follow `{ player, distance? }` / stop (`turtle_follow`: walks after a player using `blockos.players` and GPS, never digs; any act takes over; info carries following, follow_status). |

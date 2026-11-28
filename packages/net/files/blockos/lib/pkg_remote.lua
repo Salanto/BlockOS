@@ -13,6 +13,21 @@ pkg_remote.PROTOCOL = "blockos.pkg"
 pkg_remote.SERVICE_TYPE = "pkg"
 
 local FETCH_TIMEOUT = 10
+
+--- Managing a package server from anywhere (pkgserver, pkg-server-tools): the
+-- arguments of each operation. overview and label take none. Changes need a domain
+-- admin in a domain; without one the server is open.
+pkg_remote.MANAGE_ARGS = {
+  rule_set = {
+    name = { type = "string", max = 32 },
+    groups = { type = "table", optional = true }, -- none or empty: public
+  },
+  remove = { name = { type = "string", max = 32 } },
+  move = { name = { type = "string", max = 32 }, place = { type = "string", max = 32 } },
+  storage_set = { storage = { type = "string", max = 16 } }, -- "computer" or "disks"
+  import = { from = { type = "string", max = 16 }, tag = { type = "string", optional = true,
+    max = 32 } }, -- from: "latest", "tag" or "disk" (a package disk in the server's drive)
+}
 -- Only programs use this module, so an expired login may ask for the password.
 
 config.define("blockos.pkg.server", {

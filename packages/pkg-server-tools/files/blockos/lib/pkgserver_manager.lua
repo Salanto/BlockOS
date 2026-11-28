@@ -1,13 +1,11 @@
---- The package server manager: one full-screen tool (like dsa) for the packages this
--- computer serves and the disks they are on. Keyboard first (the mouse also works):
--- 1-2 switch tabs, letters act on the selected row. Anyone may look; changes need an
--- administrator.
+--- The package server manager: one full-screen tool (like dsa) for the packages a
+-- package server serves and the disks they are on, from the server itself or any other
+-- computer (pkgserver_client). Keyboard first (the mouse also works): 1-2 switch tabs,
+-- letters act on the selected row. Anyone may look; in a domain changes need a domain
+-- admin (the server checks).
 -- @module pkgserver_manager
 
 local ui = import("ui")
-local pkg = import("pkg")
-local repo = import("repo")
-local config = import("config")
 
 local pkgserver_manager = {}
 
@@ -15,10 +13,7 @@ local pkgserver_manager = {}
 local NAME_WIDTH = 18
 local VERSION_WIDTH = 8
 local PLACE_WIDTH = 9
-
-local function is_admin()
-  return blockos.user and blockos.user.is_admin
-end
+local WHERE_WIDTH = 20
 
 -- The domain package, when this computer is in a domain.
 local function joined_domain()
@@ -47,50 +42,13 @@ local function kilobytes(bytes)
   return string.format("%.0fKB", bytes / 1024)
 end
 
--- A short name for a place: "disk2", or "computer" for the computer's own disk.
-local function place_name(root)
-  if root == repo.computer_root() then
-    return "computer"
-  end
-  return fs.getName(root)
-end
-
--- Run a change only for administrators; the result goes to the message line.
-local function admin_action(app, fn)
-  if not is_admin() then
-    app.set_message("Only administrators can change the package server.", "warn")
-    return
-  end
-  local text, role = fn()
-  repo.check_storage() -- labels and the warning follow every change
-  if text then
-    app.set_message(text, role or "ok")
-  end
-end
-
 ------------------------------------------------------------------------------
 -- Packages tab
 ------------------------------------------------------------------------------
 
-local function load_packages()
-  local rules = repo.rules()
-  local rows = {}
-  for name, meta in pairs(repo.scan()) do
-    local rule = rules[name]
-    rows[#rows + 1] = {
-      name = name,
-      version = meta.version or "?",
-      root = meta.root,
-      groups = rule and rule.groups or nil,
-    }
-  end
-  table.sort(rows, function(a, b) return a.name < b.name end)
-  return rows
-end
-
 local function describe_package(row)
   return ui.pad(row.name, NAME_WIDTH) .. " " .. ui.pad(row.version, VERSION_WIDTH) .. " "
-    .. ui.pad(place_name(row.root), PLACE_WIDTH) .. " "
+    .. ui.pad(row.place, PLACE_WIDTH) .. " "
     .. (row.groups and table.concat(row.groups, ",") or "public")
 end
 
@@ -134,70 +92,40 @@ local function pick_groups(row)
   return picked
 end
 
-local function import_packages()
+local function choose_import()
   local choice = ui.menu({
     title = "Import packages",
     items = { "Latest release (GitHub)", "A release tag (GitHub)",
-      "Package disk in a drive", "Cancel" },
+      "Package disk in the server's drive", "Cancel" },
   })
-  local source
   if choice == 1 then
-    source = pkg.github_source()
+    return { from = "latest" }
   elseif choice == 2 then
     local answers = ui.form("Import a release", { { label = "Tag: ", default = "v" } })
-    if not answers then
-      return nil
-    end
-    source = pkg.github_source(answers[1])
+    return answers and { from = "tag", tag = answers[1] } or nil
   elseif choice == 3 then
-    local dir = repo.find_package_disk()
-    if not dir then
-      return "No package disk found in an attached drive.", "warn"
+    return { from = "disk" }
+  end
+  return nil
+end
+
+local function packages_tab(state)
+  local call = state.call
+  local function change(app, op, args, success)
+    local result, err = call(op, args)
+    if result then
+      app.set_message(success, "ok")
+    else
+      app.set_message(tostring(err), "warn")
     end
-    source = pkg.disk_source(dir)
-  else
-    return nil
+    return result
   end
-  local stored, failed = on_clear_screen(function()
-    ui.title("Importing from " .. source.describe())
-    return repo.import(source, ui.print)
-  end)
-  if not stored then
-    return tostring(failed), "error"
-  end
-  if failed > 0 then
-    return "Stored " .. stored .. " package(s), " .. failed .. " failed.", "warn"
-  end
-  return "Stored " .. stored .. " package(s)."
-end
-
-local function move_package(row)
-  local roots = repo.roots()
-  local items = {}
-  for index, root in ipairs(roots) do
-    items[index] = place_name(root) .. "  " .. kilobytes(repo.free(root)) .. " free"
-  end
-  items[#items + 1] = "Cancel"
-  local choice = ui.menu({ title = "Move " .. row.name .. " to", items = items })
-  local root = roots[choice]
-  if not root or root == row.root then
-    return nil
-  end
-  local ok, err = repo.move(row.name, root)
-  if not ok then
-    return err, "warn"
-  end
-  if root == repo.computer_root() and repo.prefers_disks() then
-    return "Moved " .. row.name .. "; disks are preferred, so it goes back to a disk with room.",
-      "warn"
-  end
-  return "Moved " .. row.name .. " to " .. place_name(root) .. "."
-end
-
-local function packages_tab()
   return {
     title = "Packages",
-    load = load_packages,
+    load = function()
+      local overview, err = state.load()
+      return overview and overview.packages, err
+    end,
     describe = describe_package,
     role = function(row) return row.groups and "warn" or nil end,
     hints = { { "i", "Import" }, { "a", "Allow" }, { "p", "Public" }, { "m", "Move" },
@@ -205,38 +133,59 @@ local function packages_tab()
     rowless = { i = true },
     keys = {
       i = function(_, app)
-        admin_action(app, import_packages)
+        local args = choose_import()
+        if not args then
+          return
+        end
+        local result, err = on_clear_screen(function()
+          ui.title("Importing on " .. state.describe .. " (this can take a minute)")
+          local imported, import_error = call("import", args)
+          for _, line in ipairs(imported and imported.log or {}) do
+            ui.print(line)
+          end
+          return imported, import_error
+        end)
+        if not result then
+          app.set_message(tostring(err), "warn")
+        elseif result.failed > 0 then
+          app.set_message("Stored " .. result.stored .. ", " .. result.failed .. " failed.", "warn")
+        else
+          app.set_message("Stored " .. result.stored .. " package(s).", "ok")
+        end
       end,
       a = function(row, app)
-        admin_action(app, function()
-          local groups = pick_groups(row)
-          if not groups then
-            return nil
-          end
-          repo.set_rule(row.name, groups)
-          if #groups == 0 then
-            return row.name .. " is public."
-          end
-          return row.name .. " is limited to " .. table.concat(groups, ", ") .. "."
-        end)
+        local groups = pick_groups(row)
+        if groups then
+          change(app, "rule_set", { name = row.name, groups = groups }, #groups == 0
+            and (row.name .. " is public.")
+            or (row.name .. " is limited to " .. table.concat(groups, ", ") .. "."))
+        end
       end,
       p = function(row, app)
-        admin_action(app, function()
-          repo.set_rule(row.name, nil)
-          return row.name .. " is public."
-        end)
+        change(app, "rule_set", { name = row.name }, row.name .. " is public.")
       end,
       m = function(row, app)
-        admin_action(app, function() return move_package(row) end)
+        local overview = state.load()
+        local places = overview and overview.places or {}
+        local items = {}
+        for index, place in ipairs(places) do
+          items[index] = place.name .. "  " .. kilobytes(place.free) .. " free"
+        end
+        items[#items + 1] = "Cancel"
+        local place = places[ui.menu({ title = "Move " .. row.name .. " to", items = items })]
+        if not place or place.name == row.place then
+          return
+        end
+        local text = "Moved " .. row.name .. " to " .. place.name .. "."
+        if place.is_computer and overview.storage == "disks" then
+          text = text .. " Disks are preferred: it goes back to a disk with room."
+        end
+        change(app, "move", { name = row.name, place = place.name }, text)
       end,
       d = function(row, app)
-        admin_action(app, function()
-          if not ui.confirm("Remove " .. row.name .. " from this server?") then
-            return nil
-          end
-          local ok, err = repo.remove(row.name)
-          return ok and ("Removed " .. row.name .. ".") or err, ok and "ok" or "warn"
-        end)
+        if ui.confirm("Remove " .. row.name .. " from " .. state.describe .. "?") then
+          change(app, "remove", { name = row.name }, "Removed " .. row.name .. ".")
+        end
       end,
     },
   }
@@ -246,102 +195,95 @@ end
 -- Disks tab
 ------------------------------------------------------------------------------
 
-local function load_disks()
-  local by_root = repo.packages_by_root()
-  local drives = {}
-  for _, found in ipairs(repo.disks()) do
-    drives[found.root] = found.drive
-  end
-  local disk_api = import("diskstore").env.disk
-  local rows = {}
-  for _, root in ipairs(repo.roots()) do
-    local drive = drives[root]
-    rows[#rows + 1] = {
-      root = root,
-      drive = drive,
-      label = drive and disk_api.getLabel(drive) or nil,
-      free = repo.free(root),
-      names = by_root[root] or {},
-    }
-  end
-  return rows
+local function describe_place(place)
+  local where = place.name .. (place.drive and (" (" .. place.drive .. ")") or "")
+  return ui.pad(where, WHERE_WIDTH) .. " " .. ui.pad(kilobytes(place.free), 7) .. " "
+    .. #place.packages .. ": " .. table.concat(place.packages, ", ")
 end
 
-local function describe_disk(row)
-  local where = place_name(row.root) .. (row.drive and (" (" .. row.drive .. ")") or "")
-  return ui.pad(where, 20) .. " " .. ui.pad(kilobytes(row.free), 7) .. " " .. #row.names
-    .. ": " .. table.concat(row.names, ", ")
-end
-
-local function view_disk(row)
+local function view_place(place)
   on_clear_screen(function()
-    ui.title(place_name(row.root) .. (row.drive and (" in " .. row.drive) or ""))
-    if row.label then
-      ui.field("Label", row.label)
+    ui.title(place.name .. (place.drive and (" in " .. place.drive) or ""))
+    if place.label then
+      ui.field("Label", place.label)
     end
-    ui.field("Mounted at", row.root)
-    ui.field("Free", kilobytes(row.free))
+    ui.field("Free", kilobytes(place.free))
     ui.print("")
-    if #row.names == 0 then
+    if #place.packages == 0 then
       ui.print("No packages here.", "dim")
     else
-      ui.print(table.concat(row.names, ", "))
+      ui.print(table.concat(place.packages, ", "))
     end
   end)
 end
 
-local function toggle_storage()
-  local wanted = repo.prefers_disks() and "computer" or "disks"
-  config.set(repo.STORAGE_SETTING, wanted)
-  local moved, problem = repo.check_storage()
-  if problem then
-    return problem, "warn"
-  end
-  local text = wanted == "disks" and "Disks first now." or "The computer first now."
-  if moved > 0 then
-    text = text .. " Moved " .. moved .. " package(s) to disks."
-  end
-  return text
-end
-
-local function disks_tab()
+local function disks_tab(state)
+  local call = state.call
   return {
     title = "Disks",
-    load = load_disks,
-    describe = describe_disk,
-    role = function(row)
-      if row.root == repo.computer_root() then
+    load = function()
+      local overview, err = state.load()
+      return overview and overview.places, err
+    end,
+    describe = describe_place,
+    role = function(place)
+      if place.is_computer then
         return "dim"
       end
-      return row.free < 4096 and "warn" or nil
+      return place.free < 4096 and "warn" or nil
     end,
     hints = { { "v", "View" }, { "s", "Store first" }, { "l", "Label" } },
     rowless = { s = true, l = true },
     keys = {
-      v = function(row)
-        view_disk(row)
+      v = function(place)
+        view_place(place)
       end,
       s = function(_, app)
-        admin_action(app, toggle_storage)
+        local overview = state.load()
+        local wanted = overview and overview.storage == "disks" and "computer" or "disks"
+        local ok, err = call("storage_set", { storage = wanted })
+        if not ok then
+          app.set_message(tostring(err), "warn")
+          return
+        end
+        local after = state.load()
+        if after and after.problem then
+          app.set_message(after.problem, "warn")
+        else
+          app.set_message(wanted == "disks" and "Disks first now." or "The computer first now.",
+            "ok")
+        end
       end,
       l = function(_, app)
-        admin_action(app, function()
-          return "Relabelled " .. repo.label_disks() .. " disk(s)."
-        end)
+        local result, err = call("label")
+        app.set_message(result and ("Relabelled " .. result.changed .. " disk(s).")
+          or tostring(err), result and "ok" or "warn")
       end,
     },
   }
 end
 
 --- Run the manager until q.
-function pkgserver_manager.run()
-  local problem = repo.storage_problem()
+-- @tparam table connection From pkgserver_client.connect.
+function pkgserver_manager.run(connection)
+  local state = { call = connection.call, describe = connection.describe }
+  local last = nil
+  function state.load()
+    local overview, err = connection.call("overview")
+    if overview then
+      last = overview
+    end
+    return overview, err
+  end
+  local first, err = state.load()
   import("tab_app").run({
-    title = "Package server",
-    right = function() return repo.prefers_disks() and "disks first" or "computer first" end,
-    tabs = { packages_tab(), disks_tab() },
-    message = problem,
-    message_role = problem and "warn" or nil,
+    title = function() return "Package server " .. ui.GLYPHS.dot .. " " .. connection.describe end,
+    right = function()
+      return last and (last.storage == "disks" and "disks first" or "computer first") or nil
+    end,
+    tabs = { packages_tab(state), disks_tab(state) },
+    message = first and first.problem or err,
+    message_role = (first and first.problem) and "warn" or (err and "error") or nil,
   })
 end
 

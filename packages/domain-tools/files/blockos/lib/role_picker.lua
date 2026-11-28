@@ -44,8 +44,22 @@ local function set_of(list)
   return set
 end
 
+-- The services a package would also start through its dependencies, so ticking
+-- e.g. a bundle says which servers come with it.
+local function services_pulled_in(packages, name)
+  local pkg = import("pkg")
+  local services = {}
+  for _, dependency in ipairs(pkg.dependencies_of({ packages = packages }, { name })) do
+    if pkg.SERVICE_KINDS[packages[dependency].kind or ""] then
+      services[#services + 1] = dependency
+    end
+  end
+  return services
+end
+
 --- The packages worth choosing, as checklist items.
--- @tparam table packages [name] = { optional, exclusive?, kind?, description? } (an index)
+-- @tparam table packages [name] = { optional, exclusive?, kind?, description?, depends? }
+--   (an index)
 -- @tparam {string...} current The role's packages now (always listed, so none is lost).
 -- @treturn {table...} items { label, detail, is_checked, name }
 function role_picker.package_items(packages, current)
@@ -57,6 +71,10 @@ function role_picker.package_items(packages, current)
       and not role_picker.HIDDEN_KINDS[entry.kind or ""]
     if is_offered or chosen[name] then
       local detail = entry.description or entry.kind
+      local services = services_pulled_in(packages, name)
+      if #services > 0 then
+        detail = "+ runs " .. table.concat(services, ", ") .. (detail and ("; " .. detail) or "")
+      end
       items[#items + 1] = { label = name, detail = detail, is_checked = chosen[name], name = name }
     end
   end

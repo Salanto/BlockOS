@@ -154,6 +154,58 @@ function pkg.select(index, extra_names, installed)
   return names
 end
 
+--- Kinds of package that run something on the computer they are installed on, so
+-- getting one as a dependency deserves a warning (e.g. pkg-server under pkg-server-tools).
+pkg.SERVICE_KINDS = { application = true }
+
+--- Every package a set of packages needs, directly or through others.
+-- @tparam table index { packages = { [name] = { depends? } } }
+-- @tparam {string...} names
+-- @treturn {string...} The dependencies (not `names` themselves), sorted.
+function pkg.dependencies_of(index, names)
+  local seen, found = {}, {}
+  local queue = { table.unpack(names) }
+  for _, name in ipairs(names) do
+    seen[name] = true
+  end
+  while #queue > 0 do
+    local name = table.remove(queue)
+    local entry = index.packages[name]
+    for dependency in pairs(entry and entry.depends or {}) do
+      if not seen[dependency] and index.packages[dependency] then
+        seen[dependency] = true
+        found[#found + 1] = dependency
+        queue[#queue + 1] = dependency
+      end
+    end
+  end
+  table.sort(found)
+  return found
+end
+
+--- What installing `names` would add besides them: new dependencies, with whether each
+-- runs a service on this computer.
+-- @tparam table index
+-- @tparam {string...} names The packages asked for.
+-- @tparam[opt] table installed pkg.installed() (default: this computer's).
+-- @treturn {table...} { name, kind?, description?, is_service } sorted by name
+function pkg.pulled_in(index, names, installed)
+  installed = installed or pkg.installed()
+  local pulled = {}
+  for _, name in ipairs(pkg.dependencies_of(index, names)) do
+    local entry = index.packages[name]
+    if not installed[name] and entry.optional then
+      pulled[#pulled + 1] = {
+        name = name,
+        kind = entry.kind,
+        description = entry.description,
+        is_service = pkg.SERVICE_KINDS[entry.kind or ""] == true,
+      }
+    end
+  end
+  return pulled
+end
+
 --- Download and verify packages from a source.
 -- Each returned bundle keeps its original bytes in `raw`.
 -- @tparam table source
