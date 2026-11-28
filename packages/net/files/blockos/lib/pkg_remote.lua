@@ -91,6 +91,31 @@ function pkg_remote.find_server(name)
     .. "or set blockos.pkg.server"
 end
 
+local function is_joined()
+  local found, domain = pcall(import, "domain")
+  return found and domain.is_joined()
+end
+
+--- The source to use when nobody asked for one (pkg, computer roles, the apps launcher).
+--
+-- In a domain that is the domain's package server and nothing else: what computers
+-- install is what the admins put on it, and GitHub is only used on request (pkg
+-- --github or --tag). Without a domain: a package server if one is found, else GitHub.
+-- @treturn[1] table A source (describe, index, fetch).
+-- @treturn[2] nil
+-- @treturn[2] string error message
+function pkg_remote.default_source()
+  local id, label = pkg_remote.find_server()
+  if id then
+    return pkg_remote.source(id, label)
+  end
+  if is_joined() then
+    return nil, "no package server found in the domain (install pkg-server on a computer); "
+      .. "GitHub only on request: --github"
+  end
+  return import("pkg").github_source()
+end
+
 --- Upload a package file to a server (needs a domain admin login).
 -- @tparam number server_id
 -- @tparam string raw The .pkg file contents.

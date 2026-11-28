@@ -298,6 +298,26 @@ return function(t)
     end)
   end)
 
+  t.it("with no server found, a domain never falls back to GitHub by itself", function()
+    local import = t.fresh_import()
+    local pkg_remote = import("pkg_remote")
+    pkg_remote.find_server = function() return nil, "no package server found" end
+    local domain = import("domain")
+
+    domain.is_joined = function() return false end
+    local source = pkg_remote.default_source()
+    t.ok(source and source.describe():find("GitHub"), "standalone: GitHub")
+
+    domain.is_joined = function() return true end
+    local none, err = pkg_remote.default_source()
+    t.eq(none, nil)
+    t.ok(err:find("%-%-github"), "says how to ask for GitHub: " .. tostring(err))
+
+    pkg_remote.find_server = function() return 42, "server" end
+    source = pkg_remote.default_source()
+    t.ok(source and source.describe():find("server"), "the server when there is one")
+  end)
+
   t.it("pkg installs from the server over rpc", function()
     local import, repo, rpc = new_repo()
     local core_files = { ["blockos/boot.lua"] = "-- boot", ["blockos/kernel/x.lua"] = "return 1" }

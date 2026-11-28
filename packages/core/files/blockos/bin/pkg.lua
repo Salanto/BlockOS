@@ -8,10 +8,11 @@
 --                                       upgrade BlockOS and installed packages
 --   pkg publish <file.pkg> [--server[=name]]   upload to a package server
 --
--- Sources: a package server when one is found (the blockos.pkg.server setting,
--- the domain's "pkg" service record, or one answering on the network), else
--- the latest GitHub release. --server[=name], --github, --tag <tag> (a GitHub
--- release) and --disk (a package disk in an attached drive) pick one.
+-- Sources: a package server (the blockos.pkg.server setting, the domain's "pkg"
+-- service record, or one answering on the network). In a domain that is the only
+-- default: GitHub only on request. Without a domain, the latest GitHub release when no
+-- server is found. --server[=name], --github, --tag <tag> (a GitHub release) and --disk
+-- (a package disk in an attached drive) pick one.
 --
 -- --force allows packages next to an exclusive one (e.g. the domain controller).
 local args = { ... }
@@ -114,12 +115,12 @@ local function choose_source(options)
   if options.tag or options.from_github then
     return pkg.github_source(options.tag)
   end
-  -- Nothing chosen: a package server if one can be found, else GitHub.
-  local source = server_source(nil)
-  if source then
-    return source
+  -- Nothing chosen: in a domain its package server only, else a server or GitHub.
+  local ok, pkg_remote = pcall(import, "pkg_remote")
+  if not ok then
+    return pkg.github_source()
   end
-  return pkg.github_source()
+  return pkg_remote.default_source()
 end
 
 local function apply_and_reboot(packages, apply_options)
