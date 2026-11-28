@@ -26,23 +26,32 @@ Either way, the first boot asks you to create an administrator account.
 
 ## The desktop
 
-`pkg install desktop` gives every computer a desktop (basic ones and turtles too). A bar at
-the top always shows the **Apps** button, a tab for Home and for each open app, the number
-of notices and the clock. Apps keep running while you look at another one. Home greets you,
-lists the notices and the shortcuts.
+`pkg install desktop` gives every computer a point-and-click desktop, a bit like Windows
+(basic computers and turtles too, by keyboard).
 
-**Apps** (`apps`, or Ctrl+Space) lists everything you can open on this computer; Enter or a
-click opens it in a new tab. Its **Get apps** tab shows what the package server offers,
-grouped by what it is for, with what is installed (`*`) or has an update (`^`): Enter shows
-the details (and which services come along), `i` installs, `u` updates, `d` removes.
+- **Taskbar** at the bottom: **Start**, a button for every open window (click to switch,
+  click the one in front to minimise, right-click for more) and the tray: the number of
+  notices (click to read them) and the clock (click to choose Minecraft or server time).
+- **Start** lists your apps by category; just type to search. Get apps, Log out and
+  Restart are at the bottom. Right-click an app to put it on the desktop.
+- **Windows**: drag the title bar to move, drag the bottom-right corner to resize,
+  double-click the title (or `+`) to maximise, `-` minimises, `x` closes. On basic
+  computers and small screens windows fill the screen.
+- **Desktop icons** for your pinned apps: double-click opens, right-click to remove.
+  Right-click the desktop for a new Terminal, Apps or Get apps.
+- **Toasts**: a new notice (mail, an alert, a problem) pops up above the tray.
+
+**Get apps** shows what the package server offers, grouped by what it is for, with what is
+installed (`*`) or has an update (`^`): Enter shows the details (and which services come
+along), `i` installs, `u` updates, `d` removes.
 
 | Keys | |
 |---|---|
-| Ctrl+Space | Apps |
-| Ctrl+Tab / Ctrl+Left / Ctrl+Right | Switch tabs |
+| Ctrl+Space | Start (type to search, Enter opens) |
+| Ctrl+Tab | Next window |
 | Ctrl+Enter | A new Terminal |
-| Ctrl+H | Home |
-| Ctrl+W | Close the app shown |
+| Ctrl+W / Ctrl+M / Ctrl+Up | Close / minimise / maximise the window in front |
+| Ctrl+D | Show the desktop (arrows and Enter open an icon) |
 
 The clock shows Minecraft time; `set blockos.desktop.clock real` shows the server's clock
 (it can follow you: `profile set blockos.desktop.clock real`). `set blockos.desktop.enabled

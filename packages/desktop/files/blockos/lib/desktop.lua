@@ -1,52 +1,62 @@
---- The desktop: what a session looks like with the desktop package, on every device.
+--- The desktop: a point-and-click session, a bit like Windows, on every device.
 --
--- A top bar is always on screen: an Apps button, a tab for Home and for each open app,
--- the notice count and the clock. Each app runs in its own window below the bar and
--- keeps running while another is shown. Home greets the user, shows the notices and
--- the shortcuts. Everything works from the keyboard; the mouse is optional:
+-- The taskbar on the bottom row has the Start button (your apps, a search, Get apps,
+-- Log out), a button per open window and the tray (notices, clock). Apps run in
+-- windows with a title bar: drag it to move, drag the bottom-right corner to resize,
+-- double-click it (or the + button) to maximise, - minimises, x closes. Pinned apps are
+-- icons on the desktop (double-click opens, right-click for more). New notices pop up
+-- as toasts above the tray.
 --
---   Ctrl+Space  Apps (the launcher)      Ctrl+Tab / Ctrl+Right  next tab
---   Ctrl+Enter  new Terminal             Ctrl+Left              previous tab
---   Ctrl+H      Home                     Ctrl+W                 close the app shown
+-- The keyboard does everything too (basic computers have no mouse; their windows
+-- fill the screen):
+--   Ctrl+Space  Start          Ctrl+Tab  next window      Ctrl+W  close
+--   Ctrl+Enter  new Terminal   Ctrl+M    minimise         Ctrl+Up maximise
+--   Ctrl+D      show the desktop (arrows and Enter choose an icon)
 --
--- Programs see a multishell API, so shell.openTab (and `bg`) open new desktop tabs.
--- Logout drops the whole desktop with every app, as before.
+-- Everything is drawn into one off-screen buffer and shown at once, so overlapping
+-- windows do not flicker. Programs see a multishell API (shell.openTab and bg open
+-- new windows). Logout drops the whole desktop with every app.
 -- @module desktop
 
 local config = import("config")
+local device = import("device")
+local icons = import("icons")
+local menus = import("menus")
 local notices = import("notices")
+local taskbar = import("taskbar")
+local toasts = import("toasts")
 local ui = import("ui")
+local wm = import("wm")
 
 local desktop = {}
 
 desktop.ENABLED_SETTING = "blockos.desktop.enabled"
 desktop.CLOCK_SETTING = "blockos.desktop.clock"
+desktop.PINNED_SETTING = "blockos.desktop.pinned"
 
 config.define(desktop.ENABLED_SETTING, {
-  description = "Use the desktop (top bar, apps launcher, app switching) on this computer.",
+  description = "Use the desktop (taskbar, Start, windows) on this computer.",
   default = true,
   type = "boolean",
 })
 config.define(desktop.CLOCK_SETTING, {
-  description = "Clock in the top bar: game (Minecraft time) or real (the server's clock).",
+  description = "Clock on the taskbar: game (Minecraft time) or real (the server's clock).",
   default = "game",
   type = "string",
   roams = true,
 })
+config.define(desktop.PINNED_SETTING, {
+  description = "Apps shown as icons on the desktop (their titles).",
+  default = { "Terminal", "Apps", "This computer" },
+  type = "table",
+  roams = true,
+})
 
 local SHELL_PROGRAM = "/rom/programs/shell.lua"
-local CLOCK_SECONDS = 1
-local MAX_TAB_WIDTH = 12
-local APPS_LABEL = " Apps "
-local HOME_TITLE = "Home"
-local APPS_COMMAND = "apps"
+local TICK_SECONDS = 1
+local DOUBLE_CLICK_SECONDS = 0.5
 
 local running = nil -- the desktop of the current session (for desktop.open)
-
--- The session module (loaded when needed: it loads this module itself).
-local function session_module()
-  return import("session")
-end
 
 --- Is the desktop switched on for this computer?
 -- @treturn boolean
@@ -60,7 +70,7 @@ function desktop.is_running()
   return running ~= nil
 end
 
---- Open an app in a new desktop tab (the launcher uses this).
+--- Open an app in a new window (the apps launcher uses this).
 -- @tparam[opt] string command nil opens a Terminal.
 -- @tparam[opt] string title
 -- @tparam[opt] boolean keep_open Leave the output until a key (commands that only print).
@@ -73,208 +83,210 @@ function desktop.open(command, title, keep_open)
   return true
 end
 
---- The clock text for the top bar.
--- @tparam[opt] string kind "game" or "real"
--- @treturn string e.g. "14:05"
-function desktop.clock_text(kind)
-  local time = kind == "real" and os.time("local") or os.time()
-  return textutils.formatTime(time, true)
-end
-
---- Where everything goes on the top bar.
--- @tparam number width
--- @tparam {string...} titles Home first, then each open app.
--- @tparam number right_width Columns kept for the notices and the clock.
--- @treturn {table...} { x, text, target } with target "apps", a tab index (1 = Home)
---   or "more" (tabs that did not fit).
-function desktop.bar_layout(width, titles, right_width)
-  local items = { { x = 1, text = APPS_LABEL, target = "apps" } }
-  local x = #APPS_LABEL + 2
-  local limit = width - right_width - 1
-  for index, title in ipairs(titles) do
-    local text = " " .. ui.fit(title, MAX_TAB_WIDTH) .. " "
-    local left = #titles - index
-    -- Keep room for "+N" when more tabs follow.
-    local reserve = left > 0 and (#tostring(left) + 2) or 0
-    if x + #text - 1 > limit - reserve then
-      items[#items + 1] = { x = x, text = "+" .. (#titles - index + 1), target = "more" }
-      return items
-    end
-    items[#items + 1] = { x = x, text = text, target = index }
-    x = x + #text
+--- The pinned apps among the installed ones, in the pinned order.
+-- @tparam {table...} apps
+-- @tparam {string...} pinned Titles.
+-- @treturn {table...}
+function desktop.pinned_apps(apps, pinned)
+  local by_title = {}
+  for _, app in ipairs(apps) do
+    by_title[app.title] = by_title[app.title] or app
   end
-  return items
+  local list = {}
+  for _, title in ipairs(type(pinned) == "table" and pinned or {}) do
+    if by_title[title] then
+      list[#list + 1] = by_title[title]
+    end
+  end
+  return list
 end
 
--- Event names that go to the app shown, never to the others.
+-- Event names that go to the window in front, never to the others.
 local INPUT_EVENTS = { key = true, key_up = true, char = true, paste = true, terminate = true }
 local MOUSE_EVENTS = { mouse_click = true, mouse_drag = true, mouse_up = true,
   mouse_scroll = true }
 
 --- Run the desktop until the session ends (logout drops it).
--- @tparam table parent_shell The shell the session was started from (its path and aliases
---   are copied into every app's shell).
+-- @tparam table parent_shell The shell the session started from (its path and aliases are
+--   copied into every app's shell).
 -- @tparam[opt] {string...} start_apps Commands to open at the start (roaming profile).
 function desktop.run(parent_shell, start_apps)
+  local session = import("session")
+  local app_catalog = import("app_catalog")
   local native = term.current()
   local width, height = native.getSize()
-  local tasks = {}
-  local shown = 0 -- 0: Home, else an index into tasks
-  local current_task = nil -- the task being resumed (multishell.getCurrent)
+  local screen = window.create(native, 1, 1, width, height, true)
+  local is_small = not device.is_advanced() or width < 40
+  local state = wm.new(width, height - 1, is_small)
+  local toast_state = toasts.new()
+  local api = {}
+  local menu = nil -- the open menu (Start or a popup)
+  local bar_items, toast_boxes, icon_items = {}, {}, {}
+  local selected_icon = nil
+  local drag = nil -- { win, kind = "move" | "resize", dx, dy }
+  local mouse_owner = nil -- the window a click went to (its drags and release follow)
+  local last_click = { time = -1 }
   local is_ctrl_down = false
   local swallow_char = nil -- the char a shortcut key also produces
-  local is_bar_dirty = true
-  local bar_items = {}
-  local api = {}
-
-  -- Draw on the real screen with the ui helpers (they draw on term.current()).
-  local function on_screen(fn)
-    local previous = term.redirect(native)
-    fn()
-    term.redirect(previous)
-  end
-
-  local function titles()
-    local list = { HOME_TITLE }
-    for _, task in ipairs(tasks) do
-      list[#list + 1] = task.title
-    end
-    return list
-  end
-
-  local function right_text()
-    local count = #notices.list()
-    local mark = count > 0 and ("!" .. count .. " ") or ""
-    return mark .. desktop.clock_text(config.get(desktop.CLOCK_SETTING)) .. " "
-  end
-
-  local function draw_bar()
-    on_screen(function()
-      local right = right_text()
-      ui.fill(1, 1, width, 1, "bar")
-      bar_items = desktop.bar_layout(width, titles(), #right)
-      for _, item in ipairs(bar_items) do
-        local is_shown = item.target == shown + 1
-        if item.target == "apps" then
-          ui.text_at(item.x, 1, item.text, "selected_text", "selected")
-        elseif is_shown then
-          ui.text_at(item.x, 1, item.text, "bar", "bar_text")
-        else
-          ui.text_at(item.x, 1, item.text, "bar_text", "bar")
-        end
-      end
-      local has_problems = #notices.problems() > 0
-      local count = #notices.list()
-      local x = width - #right + 1
-      if count > 0 then
-        local mark = "!" .. count
-        ui.text_at(x, 1, mark, has_problems and "warn" or "bar_text", "bar")
-        x = x + #mark + 1
-      end
-      ui.text_at(x, 1, desktop.clock_text(config.get(desktop.CLOCK_SETTING)), "bar_text", "bar")
-    end)
-    is_bar_dirty = false
-  end
+  local current_win = nil -- the window being resumed (multishell.getCurrent)
+  local known_notices = {}
+  local needs_redraw = true
+  local installed_apps = {}
 
   local function user_name()
     return blockos and blockos.user and blockos.user.name or "?"
   end
 
-  local HOME_LINES = {
-    { "Enter / a", "Apps: everything you can open, and Get apps" },
-    { "t", "A Terminal for typing commands" },
-    { "Ctrl+Space", "Apps, from anywhere" },
-    { "Ctrl+Tab", "Next tab (Ctrl+Left: previous)" },
-    { "Ctrl+H", "Back to Home" },
-    { "Ctrl+W", "Close the app shown" },
-    { "l", "Log out" },
-  }
+  local function with_screen(fn)
+    local previous = term.redirect(screen)
+    fn()
+    term.redirect(previous)
+  end
 
-  local function draw_home()
-    on_screen(function()
-      ui.fill(1, 2, width, height - 1, "bg")
-      local name = os.getComputerLabel() or ("Computer #" .. os.getComputerID())
-      ui.text_at(2, 3, "Hello, " .. user_name(), "title")
-      ui.text_at(2, 4, ui.fit(name, width - 2), "dim")
-      local y = 6
-      local list = notices.list()
-      if #list > 0 then
-        ui.text_at(2, y, "Notices", "title")
-        y = y + 1
-        for _, text in ipairs(list) do
-          if y >= height - #HOME_LINES - 1 then
-            break
-          end
-          ui.text_at(2, y, ui.fit(ui.GLYPHS.bullet .. " " .. text, width - 2), "warn")
-          y = y + 1
-        end
-        y = y + 1
+  -- Apps --------------------------------------------------------------------
+
+  local function load_apps()
+    installed_apps = app_catalog.installed_apps(import("pkg").installed())
+    for _, app in ipairs(installed_apps) do
+      app.action = function() api.open(app.command, app.title, app.keep_open) end
+    end
+    local pinned = desktop.pinned_apps(installed_apps, config.get(desktop.PINNED_SETTING))
+    icon_items = icons.layout(pinned, width, height - 1)
+  end
+
+  local function set_pinned(title, is_pinned)
+    local list = {}
+    for _, existing in ipairs(config.get(desktop.PINNED_SETTING) or {}) do
+      if existing ~= title then
+        list[#list + 1] = existing
       end
-      if y + #HOME_LINES <= height then
-        for _, line in ipairs(HOME_LINES) do
-          ui.text_at(2, y, ui.pad(line[1], 11), "key")
-          ui.text_at(14, y, ui.fit(line[2], width - 14), "text")
-          y = y + 1
+    end
+    if is_pinned then
+      list[#list + 1] = title
+    end
+    config.set(desktop.PINNED_SETTING, list)
+    load_apps()
+  end
+
+  -- Drawing -----------------------------------------------------------------
+
+  local function draw_frame(win, is_focused)
+    local role, background = "window_inactive_text", "window_inactive"
+    if is_focused then
+      role, background = "window_title_text", "window_title"
+    end
+    local room = win.w - #wm.BUTTONS * wm.BUTTON_WIDTH - 1
+    ui.text_at(win.x, win.y, ui.pad(" " .. ui.fit(win.title, room), win.w), role, background)
+    ui.text_at(wm.button_x(win, "minimise"), win.y, " - ", role, background)
+    ui.text_at(wm.button_x(win, "maximise"), win.y, win.is_maximised and " = " or " + ", role,
+      background)
+    ui.text_at(wm.button_x(win, "close"), win.y, " x ", "window_title_text", "window_close")
+  end
+
+  local function tray()
+    return { notices = #notices.list(),
+      clock = taskbar.clock_text(config.get(desktop.CLOCK_SETTING)) }
+  end
+
+  local function draw_taskbar()
+    bar_items = taskbar.layout(width, state.order, tray())
+    taskbar.draw(bar_items, height, width, wm.focused(state), #notices.problems() > 0,
+      menu ~= nil and menu.is_start)
+  end
+
+  local function draw_toasts()
+    toast_boxes = toasts.layout(toast_state, width, height - 1)
+    toasts.draw(toast_boxes)
+  end
+
+  local function redraw()
+    screen.setVisible(false)
+    with_screen(function()
+      ui.fill(1, 1, width, height - 1, "desktop")
+      icons.draw(icon_items, selected_icon)
+      if #state.stack == 0 then
+        ui.text_at(2, height - 1, ui.fit("Start (Ctrl+Space): your apps. Right-click: more.",
+          width - 2), "desktop_text", "desktop")
+      end
+      local focused = wm.focused(state)
+      for _, win in ipairs(state.stack) do
+        if win.is_minimised then
+          win.content.setVisible(false)
+        else
+          draw_frame(win, win == focused)
+          win.content.setVisible(true) -- copies its buffer into the screen
+          win.content.setVisible(win == focused and menu == nil)
         end
-      else
-        ui.text_at(2, height, ui.fit("Enter: Apps  t: Terminal  l: Log out", width - 2), "dim")
+      end
+      draw_taskbar()
+      draw_toasts()
+      if menu then
+        menus.draw(menu)
       end
     end)
+    screen.setVisible(true)
+    needs_redraw = false
   end
 
-  -- Show Home (0) or a task; only the shown task's window is visible.
-  local function show(index)
-    if index ~= 0 and not tasks[index] then
-      index = 0
-    end
-    for i, task in ipairs(tasks) do
-      task.window.setVisible(i == index)
-    end
-    shown = index
-    if index == 0 then
-      draw_home()
-    end
-    is_bar_dirty = true
-  end
-
-  local function resume(task, event)
-    if task.is_dead then
-      return
-    end
-    if task.filter and event[1] ~= task.filter and event[1] ~= "terminate" then
-      return
-    end
-    local previous_task = current_task
-    current_task = task
-    local previous = term.redirect(task.terminal)
-    local ok, result = coroutine.resume(task.co, table.unpack(event, 1, event.n))
-    task.terminal = term.current()
-    term.redirect(previous)
-    current_task = previous_task
-    if not ok then
-      -- Keep the error on screen until a key, so a crash can be read.
-      task.terminal.setTextColour(colours.red)
-      task.terminal.write(" " .. tostring(result))
-      task.wait_for_key = true
-    elseif coroutine.status(task.co) == "dead" then
-      task.is_dead = true
+  local function place_cursor()
+    local focused = wm.focused(state)
+    if focused and not menu then
+      focused.content.restoreCursor()
     else
-      task.filter = result
+      screen.setCursorBlink(false)
     end
   end
 
-  -- Start a task; it is shown when `focus` is true.
-  local function start(title, run, focus)
-    local window_handle = window.create(native, 1, 2, width, height - 1, false)
-    local task = { title = title, window = window_handle, terminal = window_handle }
-    task.co = coroutine.create(run)
-    tasks[#tasks + 1] = task
-    if focus then
-      show(#tasks)
+  -- Windows and their programs ---------------------------------------------
+
+  local function resume(win, event)
+    if win.is_dead or win.wait_for_key then
+      return
     end
-    is_bar_dirty = true
-    resume(task, table.pack())
-    return task
+    if win.filter and event[1] ~= win.filter and event[1] ~= "terminate" then
+      return
+    end
+    local previous_win = current_win
+    current_win = win
+    local previous = term.redirect(win.terminal)
+    local ok, result = coroutine.resume(win.co, table.unpack(event, 1, event.n))
+    win.terminal = term.current()
+    term.redirect(previous)
+    current_win = previous_win
+    if not ok then
+      -- Keep the error on screen until a key or click, so a crash can be read.
+      win.terminal.setTextColour(colours.red)
+      win.terminal.write(" " .. tostring(result))
+      win.wait_for_key = true
+    elseif coroutine.status(win.co) == "dead" then
+      win.is_dead = true
+    else
+      win.filter = result
+    end
+  end
+
+  -- Put the program's screen where the window is now; tell it when its size changed.
+  local function apply_geometry(win)
+    local old_w, old_h = win.content.getSize()
+    win.content.reposition(win.x, win.y + 1, win.w, win.h - 1)
+    if old_w ~= win.w or old_h ~= win.h - 1 then
+      resume(win, table.pack("term_resize"))
+    end
+    needs_redraw = true
+  end
+
+  local function new_window(title, run, is_background)
+    local before = wm.focused(state)
+    local win = wm.add(state, { title = title })
+    win.content = window.create(screen, win.x, win.y + 1, win.w, win.h - 1, false)
+    win.terminal = win.content
+    win.co = coroutine.create(run)
+    if is_background and before then
+      wm.raise(state, before)
+    end
+    needs_redraw = true
+    resume(win, table.pack())
+    return win
   end
 
   local function shell_env()
@@ -282,209 +294,457 @@ function desktop.run(parent_shell, start_apps)
       { __index = _G })
   end
 
-  --- Open a command (nil: a Terminal) in a new tab and show it.
+  --- Open a command (nil: a Terminal) in a new window in front.
   function api.open(command, title, keep_open)
-    local words = command and import("app_catalog").words(command) or {}
+    local words = command and app_catalog.words(command) or {}
     title = title or words[1] or "Terminal"
-    local task = start(title, function()
-      local env = shell_env()
-      os.run(env, SHELL_PROGRAM, table.unpack(words))
+    local win = new_window(title, function()
+      os.run(shell_env(), SHELL_PROGRAM, table.unpack(words))
       if keep_open then
         ui.print("")
         ui.print("Press any key to close", "dim")
         os.pullEvent("key")
       end
-    end, true)
-    task.is_title_fixed = command ~= nil
-    if command then
-      task.title = title -- the shell may have renamed it while starting
-      is_bar_dirty = true
+    end)
+    win.is_title_fixed = command ~= nil
+    win.title = title -- the shell may have renamed it while starting
+  end
+
+  local function close(win)
+    if win then
+      win.is_dead = true
     end
   end
 
-  local function find_task(title)
-    for index, task in ipairs(tasks) do
-      if task.title == title and not task.is_dead then
-        return index
-      end
-    end
-    return nil
+  local function toggle_maximise(win)
+    wm.toggle_maximise(state, win)
+    apply_geometry(win)
   end
 
-  local function open_apps()
-    local index = find_task("Apps")
-    if index then
-      show(index)
-    else
-      api.open(APPS_COMMAND, "Apps")
-    end
-  end
-
-  local function close(index)
-    local task = tasks[index]
-    if task then
-      task.is_dead = true
-    end
-  end
-
-  -- Drop finished tasks; Home shows when the shown one went.
+  -- Drop finished windows.
   local function tidy()
-    local kept, new_shown = {}, 0
-    for index, task in ipairs(tasks) do
-      if not task.is_dead then
-        kept[#kept + 1] = task
-        if index == shown then
-          new_shown = #kept
+    for index = #state.order, 1, -1 do
+      local win = state.order[index]
+      if win.is_dead then
+        wm.remove(state, win)
+        if mouse_owner == win then
+          mouse_owner = nil
         end
+        needs_redraw = true
       end
-    end
-    if #kept ~= #tasks then
-      tasks = kept
-      show(new_shown)
     end
   end
 
   -- What programs see as `multishell` (rom shell.openTab, bg and fg use it).
   api.multishell = {
     getCurrent = function()
-      for index, task in ipairs(tasks) do
-        if task == current_task then
+      for index, win in ipairs(state.order) do
+        if win == current_win then
           return index
         end
       end
       return 0
     end,
-    getCount = function() return #tasks end,
+    getCount = function() return #state.order end,
     launch = function(env, path, ...)
       local launch_args = table.pack(...)
       local title = fs.getName(path):gsub("%.lua$", "")
-      start(title, function()
+      new_window(title, function()
         os.run(env, path, table.unpack(launch_args, 1, launch_args.n))
-      end, false)
-      return #tasks
+      end, true)
+      return #state.order
     end,
     setFocus = function(index)
-      if tasks[index] then
-        show(index)
+      local win = state.order[index]
+      if win then
+        wm.raise(state, win)
+        needs_redraw = true
         return true
       end
       return false
     end,
-    getFocus = function() return shown end,
-    -- The rom shell names its tab after the program it runs: app tabs keep their own
-    -- title, a Terminal shows what runs in it ("Terminal" while it waits).
+    getFocus = function()
+      local focused = wm.focused(state)
+      for index, win in ipairs(state.order) do
+        if win == focused then
+          return index
+        end
+      end
+      return 0
+    end,
+    -- The rom shell names its window after the program it runs: app windows keep their
+    -- own title, a Terminal shows what runs in it ("Terminal" while it waits).
     setTitle = function(index, title)
-      local task = tasks[index]
-      if task and not task.is_title_fixed then
-        task.title = title == "shell" and "Terminal" or title
-        is_bar_dirty = true
+      local win = state.order[index]
+      if win and not win.is_title_fixed then
+        win.title = title == "shell" and "Terminal" or title
+        needs_redraw = true
       end
     end,
-    getTitle = function(index) return tasks[index] and tasks[index].title end,
+    getTitle = function(index) return state.order[index] and state.order[index].title end,
   }
 
-  local function step(offset)
-    local count = #tasks + 1 -- Home counts as a tab
-    show((shown + offset) % count)
+  -- Menus -------------------------------------------------------------------
+
+  local function open_popup(items, x, y)
+    menu = menus.popup(items, x, y, width, height - 1)
+    needs_redraw = true
   end
 
-  -- Ctrl shortcuts; true when the key was one (it then goes to no app).
-  local function shortcut(key)
-    if not is_ctrl_down then
-      return false
-    end
-    if key == keys.space then
-      swallow_char = " "
-      open_apps()
-    elseif key == keys.tab or key == keys.right then
-      step(1)
-    elseif key == keys.left then
-      step(-1)
-    elseif key == keys.enter then
-      api.open(nil, "Terminal")
-    elseif key == keys.h then
-      swallow_char = "h"
-      show(0)
-    elseif key == keys.w then
-      swallow_char = "w"
-      close(shown)
-    else
-      return false
-    end
-    return true
+  local function confirm_restart()
+    open_popup({
+      { label = "Restart now?", is_header = true },
+      { label = "Yes, restart", action = function() os.reboot() end },
+      { label = "No", action = function() end },
+    }, 1, height - 1)
   end
 
-  local function home_key(event)
-    if event[1] == "char" then
-      local char = event[2]
-      if char == "a" then
-        open_apps()
-      elseif char == "t" then
-        api.open(nil, "Terminal")
-      elseif char == "l" then
-        os.queueEvent(session_module().LOGOUT_EVENT)
-      end
-    elseif event[1] == "key" and (event[2] == keys.enter or event[2] == keys.numPadEnter) then
-      open_apps()
+  local function open_start()
+    load_apps()
+    local footer = {
+      { label = "Get apps", action = function() api.open("apps get", "Get apps") end },
+      { label = "Log out", action = function() os.queueEvent(session.LOGOUT_EVENT) end },
+      { label = "Restart", action = confirm_restart },
+    }
+    menu = menus.start(installed_apps, footer, user_name(), width, height - 1)
+    needs_redraw = true
+  end
+
+  local function choose(item)
+    menu = nil
+    needs_redraw = true
+    if item and item.action then
+      item.action()
     end
   end
 
-  local function click_bar(x)
-    for _, item in ipairs(bar_items) do
-      if x >= item.x and x < item.x + #item.text then
-        if item.target == "apps" then
-          open_apps()
-        elseif item.target == "more" then
-          step(1)
+  local function window_items(win)
+    return {
+      { label = win.is_minimised and "Restore" or "Minimise", action = function()
+        if win.is_minimised then
+          wm.raise(state, win)
         else
-          show(item.target - 1)
+          wm.minimise(state, win)
         end
+        needs_redraw = true
+      end },
+      { label = win.is_maximised and "Restore size" or "Maximise",
+        action = function() toggle_maximise(win) end },
+      { is_separator = true },
+      { label = "Close", action = function() close(win) end },
+    }
+  end
+
+  local function desktop_items()
+    return {
+      { label = "New Terminal", action = function() api.open(nil, "Terminal") end },
+      { label = "Apps", action = function() api.open("apps", "Apps") end },
+      { label = "Get apps", action = function() api.open("apps get", "Get apps") end },
+      { is_separator = true },
+      { label = "Log out", action = function() os.queueEvent(session.LOGOUT_EVENT) end },
+    }
+  end
+
+  local function notice_items()
+    local items = {}
+    for _, text in ipairs(notices.list()) do
+      items[#items + 1] = { label = text, is_disabled = true }
+    end
+    if #items == 0 then
+      items[1] = { label = "No notices", is_disabled = true }
+    end
+    return items
+  end
+
+  local function clock_items()
+    local function set_clock(kind)
+      return function()
+        config.set(desktop.CLOCK_SETTING, kind)
+        needs_redraw = true
+      end
+    end
+    return {
+      { label = "Minecraft time " .. taskbar.clock_text("game"), action = set_clock("game") },
+      { label = "Server time    " .. taskbar.clock_text("real"), action = set_clock("real") },
+    }
+  end
+
+  local function hidden_window_items()
+    local items = {}
+    for _, win in ipairs(state.order) do
+      items[#items + 1] = { label = win.title, action = function()
+        wm.raise(state, win)
+        needs_redraw = true
+      end }
+    end
+    return items
+  end
+
+  -- Notices become toasts ------------------------------------------------------
+
+  local function check_notices(is_quiet)
+    local now = {}
+    local levels = {}
+    for _, problem in ipairs(notices.problems()) do
+      levels[problem.text] = problem.level
+    end
+    for _, text in ipairs(notices.list()) do
+      now[text] = true
+      if not known_notices[text] and not is_quiet then
+        toasts.push(toast_state, text, os.clock(), levels[text])
+        needs_redraw = true
+      end
+    end
+    known_notices = now
+  end
+
+  -- Mouse ---------------------------------------------------------------------
+
+  local function is_double_click(target)
+    local now = os.clock()
+    local is_double = last_click.target == target and now - last_click.time < DOUBLE_CLICK_SECONDS
+    last_click = { target = target, time = is_double and -1 or now }
+    return is_double
+  end
+
+  local function forward_mouse(win, event, x, y)
+    resume(win, table.pack(event[1], event[2], x - win.x + 1, y - win.y))
+  end
+
+  local function click_taskbar(button, x)
+    local item = taskbar.item_at(bar_items, x)
+    if not item then
+      return
+    end
+    if item.target == "start" then
+      open_start()
+    elseif item.target == "notices" then
+      open_popup(notice_items(), item.x, height - 1)
+    elseif item.target == "clock" then
+      open_popup(clock_items(), item.x, height - 1)
+    elseif item.target == "more" then
+      open_popup(hidden_window_items(), item.x, height - 1)
+    elseif type(item.target) == "table" then
+      local win = item.target
+      if button == 2 then
+        open_popup(window_items(win), item.x, height - 1)
+      elseif win == wm.focused(state) then
+        wm.minimise(state, win)
+      else
+        wm.raise(state, win)
+      end
+    end
+    needs_redraw = true
+  end
+
+  local function click_window(win, part, button, event, x, y)
+    if wm.focused(state) ~= win then
+      wm.raise(state, win)
+      needs_redraw = true
+    end
+    if part == "content" then
+      mouse_owner = win
+      if win.wait_for_key then
+        win.is_dead = true
+      else
+        forward_mouse(win, event, x, y)
+      end
+    elseif part == "close" then
+      close(win)
+    elseif part == "minimise" then
+      wm.minimise(state, win)
+    elseif part == "maximise" then
+      toggle_maximise(win)
+    elseif part == "resize" then
+      drag = { win = win, kind = "resize" }
+    elseif button == 2 then
+      open_popup(window_items(win), x, y + 1)
+    elseif is_double_click(win) then
+      toggle_maximise(win)
+    else
+      drag = { win = win, kind = "move", dx = x - win.x, dy = y - win.y }
+    end
+    needs_redraw = true
+  end
+
+  local function click_desktop(button, x, y)
+    local index = icons.index_at(icon_items, x, y)
+    needs_redraw = true
+    if not index then
+      selected_icon = nil
+      if button == 2 then
+        open_popup(desktop_items(), x, y)
+      end
+      return
+    end
+    local app = icon_items[index].app
+    selected_icon = index
+    if button == 2 then
+      open_popup({
+        { label = "Open", action = app.action },
+        { label = "Remove from desktop", action = function() set_pinned(app.title, false) end },
+      }, x, y)
+    elseif is_double_click(app) then
+      app.action()
+    end
+  end
+
+  local function click_menu(button, x, y)
+    local item = menus.item_at(menu, x, y)
+    if item and button == 2 and item.app then
+      local app = item.app
+      open_popup({
+        { label = "Open", action = app.action },
+        { label = "Show on the desktop", action = function() set_pinned(app.title, true) end },
+      }, x, y)
+    elseif item then
+      choose(item)
+    end
+    needs_redraw = true
+  end
+
+  local function handle_click(event)
+    local button, x, y = event[2], event[3], event[4]
+    if menu then
+      if menus.contains(menu, x, y) then
+        click_menu(button, x, y)
+        return
+      end
+      local was_start = menu.is_start
+      menu = nil
+      needs_redraw = true
+      -- A click outside only closes the menu (the Start button toggles it).
+      local item = y == height and taskbar.item_at(bar_items, x)
+      if not item or (was_start and item.target == "start") then
         return
       end
     end
-    if x > width - #right_text() then
-      show(0) -- the notices and the clock: Home lists the notices
-    end
-  end
-
-  local function to_shown(event)
-    local task = tasks[shown]
-    if not task then
-      home_key(event)
+    if y == height then
+      click_taskbar(button, x)
       return
     end
-    if task.wait_for_key and (event[1] == "key" or event[1] == "mouse_click") then
-      task.is_dead = true
+    if toasts.dismiss_at(toast_state, toast_boxes, x, y) then
+      needs_redraw = true
       return
     end
-    resume(task, event)
+    local win, part = wm.hit(state, x, y)
+    if win then
+      click_window(win, part, button, event, x, y)
+    else
+      click_desktop(button, x, y)
+    end
   end
 
   local function handle_mouse(event)
-    local y = event[4]
-    if y == 1 then
-      if event[1] == "mouse_click" then
-        click_bar(event[3])
+    local name, x, y = event[1], event[3], event[4]
+    if name == "mouse_click" then
+      handle_click(event)
+    elseif name == "mouse_drag" and drag then
+      if drag.kind == "move" then
+        wm.move(state, drag.win, x - drag.dx, y - drag.dy)
+        drag.win.content.reposition(drag.win.x, drag.win.y + 1)
+      else
+        wm.resize(state, drag.win, x - drag.win.x + 1, y - drag.win.y + 1)
       end
+      needs_redraw = true
+    elseif name == "mouse_up" and drag then
+      apply_geometry(drag.win)
+      drag = nil
+    elseif name == "mouse_scroll" then
+      local win, part = wm.hit(state, x, y)
+      if win and part == "content" then
+        forward_mouse(win, event, x, y)
+      end
+    elseif mouse_owner and not mouse_owner.is_dead then
+      forward_mouse(mouse_owner, event, x, y)
+      if name == "mouse_up" then
+        mouse_owner = nil
+      end
+    end
+  end
+
+  -- Keyboard ------------------------------------------------------------------
+
+  -- Ctrl shortcuts; true when the key was one (it then goes to no window).
+  local function shortcut(key)
+    local focused = wm.focused(state)
+    if key == keys.space then
+      swallow_char = " "
+      if menu and menu.is_start then
+        menu = nil
+      else
+        open_start()
+      end
+    elseif key == keys.tab then
+      local next_win = wm.next_window(state)
+      if next_win then
+        wm.raise(state, next_win)
+      end
+    elseif key == keys.enter then
+      api.open(nil, "Terminal")
+    elseif key == keys.w and focused then
+      swallow_char = "w"
+      close(focused)
+    elseif key == keys.m and focused then
+      swallow_char = "m"
+      wm.minimise(state, focused)
+    elseif key == keys.up and focused then
+      toggle_maximise(focused)
+    elseif key == keys.d then
+      swallow_char = "d"
+      for _, win in ipairs(state.order) do
+        wm.minimise(state, win)
+      end
+      selected_icon = selected_icon or (#icon_items > 0 and 1 or nil)
+    else
+      return false
+    end
+    needs_redraw = true
+    return true
+  end
+
+  -- Keys on the desktop itself (no window in front): choose an icon.
+  local function desktop_key(event)
+    if event[1] ~= "key" or #icon_items == 0 then
       return
     end
-    local moved = table.pack(event[1], event[2], event[3], y - 1)
-    if tasks[shown] then
-      resume(tasks[shown], moved)
+    local key = event[2]
+    if key == keys.down or key == keys.right then
+      selected_icon = (selected_icon or 0) % #icon_items + 1
+    elseif key == keys.up or key == keys.left then
+      selected_icon = ((selected_icon or 1) - 2) % #icon_items + 1
+    elseif (key == keys.enter or key == keys.numPadEnter) and selected_icon then
+      icon_items[selected_icon].app.action()
+    end
+    needs_redraw = true
+  end
+
+  local function menu_input(event)
+    if event[1] == "key" then
+      local result = menus.key(menu, event[2])
+      if result == "close" then
+        menu = nil
+      elseif type(result) == "table" then
+        choose(result)
+      end
+      needs_redraw = true
+    elseif event[1] == "char" then
+      menus.char(menu, event[2])
+      needs_redraw = true
     end
   end
 
   local function handle_key(event)
-    local name = event[1]
-    if name == "key" and (event[2] == keys.leftCtrl or event[2] == keys.rightCtrl) then
+    local name, value = event[1], event[2]
+    if name == "key" and (value == keys.leftCtrl or value == keys.rightCtrl) then
       is_ctrl_down = true
-    elseif name == "key_up" and (event[2] == keys.leftCtrl or event[2] == keys.rightCtrl) then
+    elseif name == "key_up" and (value == keys.leftCtrl or value == keys.rightCtrl) then
       is_ctrl_down = false
-    elseif name == "key" and shortcut(event[2]) then
+    elseif name == "key" and is_ctrl_down and shortcut(value) then
       return
     elseif name == "char" then
       is_ctrl_down = false -- chars do not come while Ctrl is held: it was let go unseen
-      if swallow_char == event[2] then
+      if swallow_char == value then
         swallow_char = nil
         return
       end
@@ -492,68 +752,98 @@ function desktop.run(parent_shell, start_apps)
     if name == "key" then
       swallow_char = nil
     end
-    to_shown(event)
+    if menu then
+      menu_input(event)
+      return
+    end
+    local win = wm.focused(state)
+    if not win then
+      desktop_key(event)
+    elseif win.wait_for_key and name == "key" then
+      win.is_dead = true
+    else
+      resume(win, event)
+      if #toast_state.items > 0 then
+        with_screen(draw_toasts) -- keep toasts on top of what the app drew
+      end
+    end
   end
 
   local function handle_resize()
     width, height = native.getSize()
-    for _, task in ipairs(tasks) do
-      task.window.reposition(1, 2, width, height - 1)
+    screen.reposition(1, 1, width, height)
+    wm.set_area(state, width, height - 1)
+    for _, win in ipairs(state.stack) do
+      apply_geometry(win)
     end
-    if shown == 0 then
-      draw_home()
-    end
-    is_bar_dirty = true
+    load_apps()
+    menu = nil
+    needs_redraw = true
   end
 
-  local session = import("session")
+  local function tick()
+    if toasts.expire(toast_state, os.clock()) then
+      needs_redraw = true
+    end
+    check_notices(false)
+    -- Windows behind the front one only show their latest output on a full redraw.
+    local visible = 0
+    for _, win in ipairs(state.stack) do
+      if not win.is_minimised then
+        visible = visible + 1
+      end
+    end
+    if visible > 1 then
+      needs_redraw = true
+    elseif not needs_redraw then
+      with_screen(draw_taskbar) -- just the clock
+    end
+  end
+
+  -- The loop ------------------------------------------------------------------
+
   running = api
-  term.redirect(native)
-  show(0)
+  term.redirect(screen)
+  load_apps()
+  check_notices(true)
   for _, app in ipairs(start_apps or {}) do
     if parent_shell.resolveProgram(app) then
       api.open(app, app)
     end
   end
-  show(0)
-  local clock_timer = os.startTimer(CLOCK_SECONDS)
+  local tick_timer = os.startTimer(TICK_SECONDS)
   local ok, err = pcall(function()
     while true do
-      if is_bar_dirty then
-        draw_bar()
+      if needs_redraw then
+        redraw()
       end
-      if tasks[shown] then
-        tasks[shown].window.restoreCursor()
-      else
-        native.setCursorBlink(false)
-      end
+      place_cursor()
       local event = table.pack(os.pullEventRaw())
       local name = event[1]
-      if name == "timer" and event[2] == clock_timer then
-        clock_timer = os.startTimer(CLOCK_SECONDS)
-        is_bar_dirty = true
+      if name == "timer" and event[2] == tick_timer then
+        tick_timer = os.startTimer(TICK_SECONDS)
+        tick()
       elseif INPUT_EVENTS[name] then
         handle_key(event)
       elseif MOUSE_EVENTS[name] then
         handle_mouse(event)
+      elseif name == "term_resize" then
+        handle_resize() -- each window whose size changed gets its own term_resize
       else
-        if name == "term_resize" then
-          handle_resize()
-        elseif name == notices.PROBLEMS_EVENT or name == session.NOTICE_EVENT then
-          is_bar_dirty = true
-          if shown == 0 then
-            draw_home()
-          end
+        if name == notices.PROBLEMS_EVENT or name == session.NOTICE_EVENT then
+          check_notices(false)
+          needs_redraw = true
         end
-        -- Everything else (timers, rednet, disks...) goes to every app.
-        for _, task in ipairs(tasks) do
-          resume(task, event)
+        -- Everything else (timers, rednet, disks...) goes to every window.
+        for _, win in ipairs(state.order) do
+          resume(win, event)
         end
       end
       tidy()
     end
   end)
   running = nil
+  term.redirect(native)
   if not ok then
     error(err, 0)
   end

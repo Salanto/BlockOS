@@ -251,9 +251,12 @@ minutes marks the service `failed`. `condition` returning false marks it `n/a`.
 - Choose colours only through `ui` theme roles; basic devices get a greyscale theme.
 - Every screen must work with the keyboard alone; mouse input is optional.
 - Lay out from `term.getSize()`; never assume 51x19 (turtles are 39x13).
-- One session code path: with the optional `desktop` package every device gets the desktop
-  (top bar with Apps, tabs, notices and clock; Home; each app in its own window; Ctrl
-  shortcuts, mouse optional). Without it, advanced devices get a nested multishell and basic
+- One session code path: with the optional `desktop` package every device gets the desktop,
+  a point-and-click UI like Windows (taskbar with Start, window buttons and tray; windows
+  that move, resize, minimise and maximise, `wm`; desktop icons; right-click menus; toasts;
+  Ctrl shortcuts for everything; basic computers and small screens get maximised windows).
+  It draws into one off-screen buffer (no flicker) and only the window in front writes to
+  the screen directly. Without it, advanced devices get a nested multishell and basic
   ones a plain shell. Logout drops the whole session, including tabs. A desktop crash falls
   back to the plain session. The desktop is the one place where usability beats "minimal":
   it stays optional, and everything still works from the keyboard on a basic computer.
@@ -405,13 +408,13 @@ Peer liveness uses the local receive time, never the sender's clock.
   for a craft when a watched item with a recipe is low and carries missing ingredients). Later: crafting, AE2 and courier modules.
 - **Then:** roaming profiles, mail. More storage sources (e.g. an ME/RS bridge) as packages
   adding `lib/storage_sources/<kind>.lua`.
-- **Desktop (usability: see what you can use, what time it is, what is open):** stage 1
-  (built): `desktop` package with the top bar, Home, tabs per app, the `apps` launcher with
-  Get apps (point and click install from the package server), apps declared in manifests.
-  Next: a Network app (only the devices on the network: name, kind, online, distance and
-  direction with GPS; never what is installed where), the inventory in dsa (packages,
-  services, roles per computer, "which computers have X"), movable windows, notification
-  banners and a lock screen, themes and a roaming dock.
+- **Desktop (usability: see what you can use, what time it is, what is open):** built: the
+  `desktop` package (taskbar, Start with search, windows, icons, right-click menus, toasts),
+  the `apps` launcher with Get apps (point and click install from the package server), apps
+  declared in manifests. Next: a lock screen, a Network app (only the devices on the
+  network: name, kind, online, distance and direction with GPS; never what is installed
+  where), the inventory in dsa (packages, services, roles per computer, "which computers
+  have X"), themes and wallpapers, the pinned icons roaming with the profile.
 - **Later:** uninstall of BlockOS itself, local IPC via custom events, tab completion,
   pocket computer support.
 

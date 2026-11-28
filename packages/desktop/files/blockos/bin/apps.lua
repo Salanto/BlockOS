@@ -2,8 +2,9 @@
 --
 --   apps          the launcher (full screen): Apps (open one with Enter or a click) and
 --                 Get apps (what the package server offers: install, update, remove)
+--   apps get      straight to Get apps (the Start menu's entry)
 --
--- On the desktop an app opens in a new tab; without it, it runs here and the launcher
+-- On the desktop an app opens in a new window; without it, it runs here and the launcher
 -- comes back afterwards. Installing and removing use the pkg command (administrators;
 -- the computer restarts to load the change).
 local ui = blockos.ui
@@ -37,7 +38,7 @@ local function open_app(app, view)
   local desktop = on_desktop()
   if desktop then
     desktop.open(app.command, app.title, app.keep_open)
-    view.set_message("Opened " .. app.title .. " in a new tab.", "ok")
+    view.set_message("Opened " .. app.title .. " in a new window.", "ok")
     return
   end
   -- No desktop: run it here, then come back to the launcher.
@@ -241,8 +242,14 @@ function state.flag()
   return state.from_github and "--github" or nil
 end
 
+local starts_on_get = ({ ... })[1] == "get"
 import("tab_app").run({
   title = "Apps",
   right = function() return state.describe end,
   tabs = { apps_tab(), get_apps_tab(state) },
+  on_start = function(view)
+    if starts_on_get then
+      view.tab = 2
+    end
+  end,
 })

@@ -1,5 +1,5 @@
--- The desktop: the apps catalog (installed apps, what a source offers), the top bar's
--- layout and the session loop itself on an off-screen window.
+-- The desktop: the apps catalog, the window manager, taskbar, menus, icons and toasts,
+-- and the session loop itself on an off-screen window.
 return function(t)
   local function compare(a, b)
     if a == b then
@@ -61,24 +61,138 @@ return function(t)
     t.eq(table.concat(app_catalog.words("remote  list"), "|"), "remote|list")
   end)
 
-  t.it("the top bar fits its tabs and counts the ones left over", function()
+  t.it("windows cascade, stay inside, and a click finds the front one", function()
     local import = t.fresh_import()
-    local desktop = import("desktop")
-    local items = desktop.bar_layout(51, { "Home", "Terminal", "Mail" }, 9)
-    t.eq(items[1].target, "apps")
-    t.eq(items[2].target, 1)
-    t.eq(items[4].target, 3)
-    t.ok(items[4].x + #items[4].text - 1 <= 51 - 9, "tabs stay left of the clock")
+    local wm = import("wm")
+    local state = wm.new(51, 18)
+    local a = wm.add(state, { title = "A" })
+    local b = wm.add(state, { title = "B" })
+    t.ok(a.x + a.w - 1 <= 51 and a.y + a.h - 1 <= 18, "inside the area")
+    t.ok(b.x > a.x and b.y > a.y, "cascaded")
+    t.eq(wm.focused(state), b)
+
+    local win, part = wm.hit(state, b.x + 1, b.y)
+    t.eq(win, b)
+    t.eq(part, "title")
+    win, part = wm.hit(state, wm.button_x(b, "close") + 1, b.y)
+    t.eq(win, b)
+    t.eq(part, "close")
+    win, part = wm.hit(state, b.x + b.w - 1, b.y + b.h - 1)
+    t.eq(win, b)
+    t.eq(part, "resize")
+    win, part = wm.hit(state, a.x, a.y + 2) -- only A is there
+    t.eq(win, a)
+    t.eq(part, "content")
+    t.eq(wm.hit(state, 51, 18), nil, "the desktop")
+
+    wm.minimise(state, b)
+    t.eq(wm.focused(state), a, "the next window comes forward")
+    t.eq(wm.next_window(state), b)
+    wm.raise(state, b)
+    t.ok(not b.is_minimised)
+
+    wm.toggle_maximise(state, a)
+    t.ok(a.x == 1 and a.y == 1 and a.w == 51 and a.h == 18)
+    wm.toggle_maximise(state, a)
+    t.ok(a.w < 51, "back to its size")
+
+    wm.move(state, a, 100, 100)
+    t.ok(a.x + a.w - 1 <= 51 and a.y + a.h - 1 <= 18, "moving keeps it inside")
+    wm.resize(state, a, 1, 1)
+    t.eq(a.w, wm.MIN_WIDTH)
+    t.eq(a.h, wm.MIN_HEIGHT)
+
+    local small = wm.new(39, 12, true)
+    local c = wm.add(small, { title = "C" })
+    t.ok(c.is_maximised and c.w == 39 and c.h == 12, "small screens fill the area")
+    wm.set_area(small, 30, 10)
+    t.eq(c.w, 30)
+    wm.remove(state, a)
+    t.eq(#state.order, 1)
+  end)
+
+  t.it("the taskbar has Start, the windows and the tray", function()
+    local import = t.fresh_import()
+    local taskbar = import("taskbar")
+    local items = taskbar.layout(51, { { title = "Terminal" }, { title = "Mail" } },
+      { notices = 2, clock = "14:05" })
+    t.eq(items[1].target, "start")
+    t.eq(items[2].target.title, "Terminal")
+    t.eq(items[3].target.title, "Mail")
+    t.eq(items[#items - 1].target, "clock")
+    t.eq(items[#items].target, "notices")
+    t.eq(taskbar.item_at(items, 2).target, "start")
 
     local many = {}
-    for index = 1, 12 do
-      many[index] = "App " .. index
+    for index = 1, 10 do
+      many[index] = { title = "Window " .. index }
     end
-    local cut = desktop.bar_layout(39, many, 9)
-    local last = cut[#cut]
-    t.eq(last.target, "more")
-    t.ok(last.x + #last.text - 1 <= 39 - 9, "the +N mark fits too")
-    t.ok(desktop.clock_text("game"):match("^%d+:%d%d$"), desktop.clock_text("game"))
+    items = taskbar.layout(39, many, { notices = 0, clock = "14:05" })
+    local found_more = false
+    for _, item in ipairs(items) do
+      found_more = found_more or item.target == "more"
+    end
+    t.ok(found_more, "windows that do not fit are behind +N")
+    t.ok(taskbar.clock_text("game"):match("^%d+:%d%d$"))
+  end)
+
+  t.it("the Start menu groups apps and narrows them down as you type", function()
+    local import = t.fresh_import()
+    local menus = import("menus")
+    local function noop() end
+    local apps = {
+      { title = "Terminal", category = "System", action = noop },
+      { title = "Mail", description = "Read and send mail", category = "Communication",
+        action = noop },
+      { title = "Logistics", description = "Storage", category = "Storage", action = noop },
+    }
+    local footer = { { label = "Log out", action = noop } }
+    local menu = menus.start(apps, footer, "ann", 51, 18)
+    t.eq(menu.items[1].label, "System")
+    t.ok(menu.items[1].is_header)
+    t.eq(menu.items[menu.selected].label, "Terminal", "headers are skipped")
+    menus.key(menu, keys.down)
+    t.eq(menu.items[menu.selected].label, "Mail")
+
+    menus.char(menu, "s")
+    menus.char(menu, "e")
+    menus.char(menu, "n")
+    t.eq(menu.items[1].label, "Mail", "searches the descriptions too")
+    t.eq(menus.key(menu, keys.enter).label, "Mail")
+    for _ = 1, 3 do
+      menus.key(menu, keys.backspace)
+    end
+    t.eq(menus.key(menu, keys.backspace), "close", "Backspace on an empty search closes")
+
+    local popup = menus.popup({ { label = "A long menu entry", action = noop } }, 50, 18, 51, 18)
+    t.ok(popup.x + popup.w - 1 <= 51 and popup.y + popup.h - 1 <= 18, "moved to fit")
+    t.eq(menus.item_at(popup, popup.x, popup.y).label, "A long menu entry")
+  end)
+
+  t.it("desktop icons and toasts", function()
+    local import = t.fresh_import()
+    local icons = import("icons")
+    local toasts = import("toasts")
+    local desktop = import("desktop")
+    local apps = { { title = "Terminal" }, { title = "Mail" }, { title = "Apps" } }
+    local pinned = desktop.pinned_apps(apps, { "Mail", "Gone", "Terminal" })
+    t.eq(#pinned, 2)
+    t.eq(pinned[1].title, "Mail", "pinned order, missing apps skipped")
+    local items = icons.layout(pinned, 51, 18)
+    t.eq(icons.index_at(items, items[2].x + 4, items[2].y), 2)
+    t.eq(icons.index_at(items, 50, 17), nil)
+
+    local state = toasts.new()
+    for index = 1, 5 do
+      toasts.push(state, "notice " .. index, 0)
+    end
+    t.eq(#state.items, toasts.MAX)
+    local boxes = toasts.layout(state, 51, 17)
+    t.eq(boxes[1].item.text, "notice 5", "newest at the bottom")
+    t.ok(toasts.dismiss_at(state, boxes, boxes[1].x + 1, boxes[1].y))
+    t.eq(#state.items, toasts.MAX - 1)
+    t.ok(toasts.expire(state, toasts.SECONDS + 1))
+    t.eq(#state.items, 0)
   end)
 
   t.it("the desktop can be switched off per computer", function()
@@ -91,31 +205,46 @@ return function(t)
     t.ok(not is_enabled)
   end)
 
-  t.it("runs a session: Home, a Terminal tab, switching back with Ctrl+H", function()
+  t.it("runs a session: a window, the taskbar, Start by mouse, Ctrl+W closes", function()
     local import = t.fresh_import()
     local desktop = import("desktop")
     local screen = window.create(term.current(), 1, 1, 51, 19, false)
     local previous = term.redirect(screen)
     local lines = {}
+    local function ctrl(key)
+      os.queueEvent("key", keys.leftCtrl, false)
+      os.queueEvent("key", key, false)
+      os.queueEvent("key_up", keys.leftCtrl)
+    end
+    local function screen_text()
+      local text = {}
+      for y = 1, 19 do
+        text[#text + 1] = screen.getLine(y)
+      end
+      return table.concat(text, "\n")
+    end
     local ok, err = pcall(parallel.waitForAny,
       function() desktop.run(shell, {}) end,
       function()
         sleep(0.1)
-        lines.home = screen.getLine(1)
-        os.queueEvent("char", "t") -- Home: t opens a Terminal
+        lines.empty = screen.getLine(19)
+        ctrl(keys.enter) -- a new Terminal
         sleep(0.2)
-        lines.terminal = screen.getLine(1)
-        t.ok(desktop.is_running())
-        os.queueEvent("key", keys.leftCtrl, false)
-        os.queueEvent("key", keys.h, false)
-        os.queueEvent("key_up", keys.leftCtrl)
+        lines.terminal = screen.getLine(19)
+        os.queueEvent("mouse_click", 1, 2, 19) -- the Start button
         sleep(0.2)
-        lines.back = screen.getLine(3)
+        lines.start = screen_text()
+        os.queueEvent("mouse_click", 1, 2, 19) -- closes it again
+        sleep(0.1)
+        ctrl(keys.w)
+        sleep(0.2)
+        lines.closed = screen.getLine(19)
       end)
     term.redirect(previous)
     t.ok(ok, tostring(err))
-    t.ok(lines.home:find("Apps") and lines.home:find("Home"), lines.home)
-    t.ok(lines.terminal:find("Terminal"), "a Terminal tab: " .. lines.terminal)
-    t.ok(lines.back:find("Hello"), "Home again: " .. lines.back)
+    t.ok(lines.empty:find("Start"), "the taskbar: " .. lines.empty)
+    t.ok(lines.terminal:find("Terminal"), "a Terminal window: " .. lines.terminal)
+    t.ok(lines.start:find("Search"), "the Start menu opened")
+    t.ok(not lines.closed:find("Terminal"), "closed: " .. lines.closed)
   end)
 end
