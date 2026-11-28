@@ -77,19 +77,29 @@ function repo.computer_root()
 end
 
 --- The disks in attached drives right now, sorted.
--- @treturn {string...}
-function repo.disk_roots()
-  local roots = {}
+-- @treturn {table...} { root = "/disk2", drive = peripheral name (nil for test stand-ins) }
+function repo.disks()
+  local disks = {}
   if root_override then
     for _, root in ipairs(root_override.disks) do
       if fs.exists(root) then
-        roots[#roots + 1] = root
+        disks[#disks + 1] = { root = root }
       end
     end
-    return roots
+    return disks
   end
-  for _, place in ipairs(import("diskstore").open(REPO_DIR).places()) do
-    roots[#roots + 1] = "/" .. fs.getDir(place) -- the folder's parent: <root>/blockos-repo
+  for _, found in ipairs(import("diskstore").drives()) do
+    disks[#disks + 1] = { root = found.path, drive = found.drive }
+  end
+  return disks
+end
+
+--- The mount paths of repo.disks().
+-- @treturn {string...}
+function repo.disk_roots()
+  local roots = {}
+  for index, found in ipairs(repo.disks()) do
+    roots[index] = found.root
   end
   return roots
 end
@@ -253,6 +263,109 @@ function repo.read(name)
   return fsx.read_raw(fs.combine(repo_dir(meta.root), name .. ".pkg"))
 end
 
+--- Stop serving a package and delete it from every drive.
+-- @tparam string name
+-- @treturn[1] true
+-- @treturn[2] nil
+-- @treturn[2] string error message
+function repo.remove(name)
+  if not repo.scan()[name] then
+    return nil, "no package named " .. name .. " on this server"
+  end
+  remove_everywhere(name)
+  scan_cache = nil
+  if repo.rules()[name] then
+    repo.set_rule(name, nil)
+  end
+  return true
+end
+
+--- Move a package to another place (a disk or the computer).
+-- @tparam string name
+-- @tparam string root One of repo.roots().
+-- @treturn[1] true
+-- @treturn[2] nil
+-- @treturn[2] string error message
+function repo.move(name, root)
+  local meta = repo.scan()[name]
+  if not meta then
+    return nil, "no package named " .. name .. " on this server"
+  end
+  if meta.root == root then
+    return true
+  end
+  local from = repo_dir(meta.root)
+  local raw = fsx.read_raw(fs.combine(from, name .. ".pkg"))
+  local meta_text = fsx.read_raw(fs.combine(from, name .. ".meta"))
+  if not raw or not meta_text then
+    return nil, "cannot read " .. name
+  end
+  if repo.free(root) < #raw + #meta_text + SPARE_BYTES then
+    return nil, "not enough room on " .. root
+  end
+  -- Copy first: an interrupted move leaves two copies, never none.
+  fsx.write(fs.combine(repo_dir(root), name .. ".pkg"), raw)
+  fsx.write(fs.combine(repo_dir(root), name .. ".meta"), meta_text)
+  for _, other in ipairs(repo.roots()) do
+    if other ~= root then
+      remove_copy(other, name)
+    end
+  end
+  scan_cache = nil
+  return true
+end
+
+--- Store every package of a source (an install disk or a GitHub release).
+-- @tparam table source A pkg source (pkg.disk_source, pkg.github_source).
+-- @tparam[opt] function progress function(message, role)
+-- @treturn[1] number Packages stored.
+-- @treturn[1] number Packages that failed (each reported through progress).
+-- @treturn[2] nil
+-- @treturn[2] string error message
+function repo.import(source, progress)
+  progress = progress or function() end
+  local index, err = source.index()
+  if not index then
+    return nil, err
+  end
+  local names = {}
+  for name in pairs(index.packages) do
+    names[#names + 1] = name
+  end
+  table.sort(names)
+  local fetched, packages = pkg.fetch(source, function(message) progress(message, "dim") end,
+    names)
+  if not fetched then
+    return nil, packages
+  end
+  local stored, failed = 0, 0
+  for _, bundle in ipairs(packages) do
+    local meta, store_error = repo.store(bundle.raw)
+    if meta then
+      stored = stored + 1
+      progress("Stored " .. meta.name .. " " .. meta.version, "ok")
+    else
+      failed = failed + 1
+      progress(bundle.manifest.name .. ": " .. store_error, "error")
+    end
+  end
+  return stored, failed
+end
+
+--- The first drive with a BlockOS package disk (index.lua at the top) in it.
+-- @treturn string|nil Its mount path.
+function repo.find_package_disk()
+  for _, side in ipairs(peripheral.getNames()) do
+    if peripheral.hasType(side, "drive") and disk.hasData(side) then
+      local mount = "/" .. disk.getMountPath(side)
+      if fs.exists(fs.combine(mount, "index.lua")) then
+        return mount
+      end
+    end
+  end
+  return nil
+end
+
 ------------------------------------------------------------------------------
 -- Preferring disks: moving packages off the computer
 ------------------------------------------------------------------------------
@@ -323,11 +436,81 @@ function repo.storage_problem()
   return nil
 end
 
---- Move what can go to disks and update the warning notice.
+------------------------------------------------------------------------------
+-- Disk labels: what a floppy holds, readable on the item in-game
+------------------------------------------------------------------------------
+
+--- Labels this server writes start with this; other labels are a player's own and stay.
+repo.LABEL_PREFIX = "pkgs: "
+--- CC:Tweaked keeps at most 32 characters of a disk label.
+repo.LABEL_MAX = 32
+
+--- A disk label listing packages, shortened to fit ("pkgs: core, net +3").
+-- @tparam {string...} names Package names (sorted here).
+-- @treturn string
+function repo.label_for(names)
+  local sorted = { table.unpack(names) }
+  table.sort(sorted)
+  if #sorted == 0 then
+    return repo.LABEL_PREFIX .. "empty"
+  end
+  for shown = #sorted, 1, -1 do
+    local text = repo.LABEL_PREFIX .. table.concat(sorted, ", ", 1, shown)
+    if shown < #sorted then
+      text = text .. " +" .. (#sorted - shown)
+    end
+    if #text <= repo.LABEL_MAX then
+      return text
+    end
+  end
+  return repo.LABEL_PREFIX .. #sorted .. " packages"
+end
+
+--- Packages per place.
+-- @treturn table { [root] = { names... } } (sorted)
+function repo.packages_by_root()
+  local by_root = {}
+  for name, meta in pairs(repo.scan()) do
+    by_root[meta.root] = by_root[meta.root] or {}
+    table.insert(by_root[meta.root], name)
+  end
+  for _, names in pairs(by_root) do
+    table.sort(names)
+  end
+  return by_root
+end
+
+local function is_own_label(label)
+  return label == nil or label == "" or label:sub(1, #repo.LABEL_PREFIX) == repo.LABEL_PREFIX
+end
+
+--- Label every disk holding packages with what it holds. Disks a player labelled
+-- themselves keep their label, and disks never used for packages are left alone.
+-- @treturn number Labels changed.
+function repo.label_disks()
+  local disk_api = import("diskstore").env.disk
+  local by_root = repo.packages_by_root()
+  local changed = 0
+  for _, found in ipairs(repo.disks()) do
+    local label = found.drive and disk_api.getLabel(found.drive)
+    local is_used = by_root[found.root] or fs.exists(repo_dir(found.root))
+    if found.drive and is_used and is_own_label(label) then
+      local wanted = repo.label_for(by_root[found.root] or {})
+      if wanted ~= label then
+        disk_api.setLabel(found.drive, wanted)
+        changed = changed + 1
+      end
+    end
+  end
+  return changed
+end
+
+--- Move what can go to disks, label the disks and update the warning notice.
 -- @treturn number Packages moved.
 -- @treturn string|nil The problem left, if any.
 function repo.check_storage()
   local moved = repo.offload()
+  repo.label_disks()
   local problem = repo.storage_problem()
   notices.set(repo.NOTICE_KEY, problem, problem and "warn" or nil)
   return moved, problem
