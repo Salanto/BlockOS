@@ -14,7 +14,7 @@ local STATE_ROLES = {
 local function print_usage()
   print("Usage:")
   print("  blockos status")
-  print("  blockos services")
+  print("  blockos services [--all]")
   print("  blockos start|stop|restart <service>")
   print("  blockos log [lines]")
   print("  blockos rollback")
@@ -120,7 +120,9 @@ local function show_status()
 
   local counts = {}
   for _, service in ipairs(services.list()) do
-    counts[service.state] = (counts[service.state] or 0) + 1
+    if service.state ~= "n/a" then
+      counts[service.state] = (counts[service.state] or 0) + 1
+    end
   end
   local parts = {}
   for state, count in pairs(counts) do
@@ -152,13 +154,18 @@ local function show_status()
   ui.field("Logs", format_bytes(usage.logs))
 end
 
-local function show_services()
+-- Services that do not apply to this device (e.g. turtle-info on a computer) are only
+-- listed with --all.
+local function show_services(option)
+  local show_all = option == "--all" or option == "-a"
   for _, service in ipairs(services.list()) do
-    ui.use("text")
-    write(ui.pad(service.name, 16))
-    ui.status(service.state, STATE_ROLES[service.state] or "faint")
-    if service.last_error and service.state ~= "running" then
-      ui.print("  " .. service.last_error, "dim")
+    if show_all or service.state ~= "n/a" then
+      ui.use("text")
+      write(ui.pad(service.name, 16))
+      ui.status(service.state, STATE_ROLES[service.state] or "faint")
+      if service.last_error and service.state ~= "running" then
+        ui.print("  " .. service.last_error, "dim")
+      end
     end
   end
 end
@@ -260,7 +267,7 @@ local command = args[1] or "status"
 if command == "status" then
   show_status()
 elseif command == "services" then
-  show_services()
+  show_services(args[2])
 elseif command == "start" or command == "stop" or command == "restart" then
   control_service(command, args[2])
 elseif command == "log" then
