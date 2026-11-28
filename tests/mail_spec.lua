@@ -49,6 +49,38 @@ return function(t)
     cleanup()
   end)
 
+  t.it("a mail store claims only blank disks and uses only its own", function()
+    local import = t.fresh_import()
+    local diskstore = fake_drives(import, function() return 100000 end)
+    local labels = {}
+    diskstore.env.disk.getLabel = function(name) return labels[name] end
+    diskstore.env.disk.setLabel = function(name, label) labels[name] = label end
+    local file = fs.open("/sandbox-disk2/notes.txt", "w")
+    file.write("mine")
+    file.close()
+    local store = diskstore.open("blockos-mail", { prefixes = { "MAIL-" } })
+    t.eq(#store.places(), 0, "nothing is used before it is claimed")
+    t.eq(store.claim(), 1)
+    t.eq(labels.drive_0, "MAIL-1")
+    t.eq(labels.drive_1, nil, "a disk with files is left alone")
+    t.ok(fs.exists("/sandbox-disk2/notes.txt"))
+    t.eq(#store.places(), 1)
+    t.eq(store.places()[1], "/sandbox-disk1/blockos-mail")
+    t.eq(store.claim(), 0, "claimed disks are not claimed again")
+
+    fs.delete("/sandbox-disk2/notes.txt")
+    t.eq(store.claim(), 1)
+    t.eq(labels.drive_1, "MAIL-2")
+    labels.drive_0 = nil
+    t.eq(store.claim(), 1, "an unlabelled disk holding mail gets its label back")
+    t.eq(labels.drive_0, "MAIL-1")
+
+    labels.drive_1 = "PKG-empty"
+    fs.delete("/sandbox-disk2/blockos-mail")
+    t.eq(#store.places(), 1, "a disk another server labelled is never used")
+    cleanup()
+  end)
+
   t.it("requirements: a missing disk waits, a missing domain only warns", function()
     local import = t.fresh_import()
     local requirements = import("requirements")

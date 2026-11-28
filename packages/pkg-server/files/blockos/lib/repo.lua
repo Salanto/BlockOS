@@ -2,7 +2,9 @@
 --
 -- Packages go to the computer's own disk while it has room and spill over to the
 -- floppies in attached disk drives (directly or on a wired modem network) when it is
--- full, one disk after the other (the same places as diskstore uses). Each package is
+-- full, one disk after the other. The disks are the server's own: it claims every
+-- blank floppy (no label, no files) and labels its disks "PKG-<packages>"; disks with
+-- anything else on them are never used (diskstore.owned, diskstore.claim). Each package is
 -- stored as <root>/blockos-repo/<name>.pkg with a small <name>.meta next to it, so
 -- listing packages never has to read whole packages. A drive that disappears just
 -- makes its packages unavailable.
@@ -93,10 +95,29 @@ function repo.disks()
     end
     return disks
   end
-  for _, found in ipairs(import("diskstore").drives()) do
+  for _, found in ipairs(import("diskstore").owned(repo.owner())) do
     disks[#disks + 1] = { root = found.path, drive = found.drive }
   end
   return disks
+end
+
+--- The package server's claim on disks (diskstore.owned/claim): its labels, and its
+-- folder for disks it used before labels were exclusive.
+-- @treturn table { prefixes, folder }
+function repo.owner()
+  return { prefixes = { repo.LABEL_PREFIX, repo.OLD_LABEL_PREFIX }, folder = REPO_DIR }
+end
+
+--- Claim every blank disk (no label, no files) for packages: it gets the package
+-- folder and the label "PKG-empty". Disks with anything else on them stay alone.
+-- @treturn number Disks claimed.
+function repo.claim_disks()
+  if root_override then
+    return 0
+  end
+  return import("diskstore").claim(repo.owner(), function()
+    return repo.label_for({})
+  end)
 end
 
 --- The mount paths of repo.disks().
@@ -453,7 +474,7 @@ function repo.storage_problem()
   end
   if on_computer > 0 then
     return "Package server: disks are full, " .. on_computer
-      .. " package(s) kept on the computer (add a floppy)"
+      .. " package(s) kept on the computer (add an empty floppy)"
   end
   return nil
 end
@@ -462,12 +483,14 @@ end
 -- Disk labels: what a floppy holds, readable on the item in-game
 ------------------------------------------------------------------------------
 
---- Labels this server writes start with this; other labels are a player's own and stay.
-repo.LABEL_PREFIX = "pkgs: "
+--- Labels this server writes start with this; the disks are its own (repo.owner).
+repo.LABEL_PREFIX = "PKG-"
+--- The prefix older versions wrote: such disks are still the package server's.
+repo.OLD_LABEL_PREFIX = "pkgs: "
 --- CC:Tweaked keeps at most 32 characters of a disk label.
 repo.LABEL_MAX = 32
 
---- A disk label listing packages, shortened to fit ("pkgs: core, net +3").
+--- A disk label listing packages, shortened to fit ("PKG-core, net +3").
 -- @tparam {string...} names Package names (sorted here).
 -- @treturn string
 function repo.label_for(names)
@@ -503,11 +526,16 @@ function repo.packages_by_root()
 end
 
 local function is_own_label(label)
-  return label == nil or label == "" or label:sub(1, #repo.LABEL_PREFIX) == repo.LABEL_PREFIX
+  if label == nil or label == "" then
+    return true
+  end
+  return label:sub(1, #repo.LABEL_PREFIX) == repo.LABEL_PREFIX
+    or label:sub(1, #repo.OLD_LABEL_PREFIX) == repo.OLD_LABEL_PREFIX
 end
 
---- Label every disk holding packages with what it holds. Disks a player labelled
--- themselves keep their label, and disks never used for packages are left alone.
+--- Label every package disk with what it holds ("PKG-core, net"); older "pkgs: "
+-- labels are renamed. A disk a player labelled that already held packages keeps its
+-- label.
 -- @treturn number Labels changed.
 function repo.label_disks()
   local disk_api = import("diskstore").env.disk
@@ -527,10 +555,12 @@ function repo.label_disks()
   return changed
 end
 
---- Move what can go to disks, label the disks and update the warning notice.
+--- Claim blank disks, move what can go to disks, label the disks and update the
+-- warning notice.
 -- @treturn number Packages moved.
 -- @treturn string|nil The problem left, if any.
 function repo.check_storage()
+  repo.claim_disks()
   local moved = repo.offload()
   repo.label_disks()
   local problem = repo.storage_problem()

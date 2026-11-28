@@ -1,9 +1,9 @@
 --- The mail server: mailboxes kept on disk drives, and the mail protocol's handlers
 -- (see mail_protocol).
 --
--- Every mailbox is one entry in a disk store (diskstore): it lives on a floppy in an
--- attached disk drive, never on the computer itself, and moves to the next disk when
--- its disk is full. Each user has an inbox ("<name>") and a sent folder
+-- Every mailbox is one entry in a disk store (diskstore): it lives on a floppy the mail
+-- server claimed (labelled MAIL-n), never on the computer itself, and moves to the next
+-- disk when its disk is full. Each user has an inbox ("<name>") and a sent folder
 -- ("<name>@sent"). Who a message reaches and where they are logged in comes from the
 -- directory (domain.route), so groups work and new mail is announced at once.
 -- @module mail_server
@@ -16,6 +16,8 @@ local mail_server = {}
 --- Messages kept per user (the oldest go first).
 mail_server.MAX_MAIL = 20
 mail_server.FOLDER = "blockos-mail"
+--- Label of the disks the mail server claims (MAIL-1, MAIL-2, ...).
+mail_server.LABEL_PREFIX = "MAIL-"
 
 --- Where messages go, how events leave, and time (tests replace these).
 mail_server.env = {

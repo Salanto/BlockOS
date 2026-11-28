@@ -40,9 +40,100 @@ function diskstore.drives()
   return drives
 end
 
-local function disk_paths()
+------------------------------------------------------------------------------
+-- Owned disks: a server keeps its disks for itself, named by a label prefix
+------------------------------------------------------------------------------
+
+local function label_of(found)
+  local label = found.drive and diskstore.env.disk.getLabel(found.drive)
+  if label == "" then
+    return nil
+  end
+  return label
+end
+
+local function starts_with_any(label, prefixes)
+  for _, prefix in ipairs(prefixes) do
+    if label:sub(1, #prefix) == prefix then
+      return true
+    end
+  end
+  return false
+end
+
+--- Is the disk blank: no label and no files at all?
+-- @tparam table found An entry of diskstore.drives().
+-- @treturn boolean
+function diskstore.is_blank(found)
+  return label_of(found) == nil and #fs.list(found.path) == 0
+end
+
+--- The disks an owner may use: those with its label, and those already holding its
+-- folder (data is never stranded, whatever the disk is called).
+-- @tparam table owner { prefixes = { "MAIL-", ... }, folder = "blockos-mail" }
+-- @treturn {table...} Entries of diskstore.drives().
+function diskstore.owned(owner)
+  local owned = {}
+  for _, found in ipairs(diskstore.drives()) do
+    local label = label_of(found)
+    local has_folder = owner.folder and fs.isDir(fs.combine(found.path, owner.folder))
+    if has_folder or (label and starts_with_any(label, owner.prefixes)) then
+      owned[#owned + 1] = found
+    end
+  end
+  return owned
+end
+
+--- The lowest "<prefix><n>" no attached disk is called yet ("MAIL-1", "MAIL-2", ...).
+-- @tparam string prefix
+-- @treturn string
+function diskstore.next_label(prefix)
+  local used = {}
+  for _, found in ipairs(diskstore.drives()) do
+    local label = label_of(found)
+    if label and label:sub(1, #prefix) == prefix then
+      used[label] = true
+    end
+  end
+  local number = 1
+  while used[prefix .. number] do
+    number = number + 1
+  end
+  return prefix .. number
+end
+
+--- Claim disks for an owner, so nothing else uses them and players can see what is
+-- on them: every blank disk gets the owner's folder and a label, and an unlabelled
+-- disk already holding the folder gets a label. Disks with files or a label of their
+-- own are never touched.
+-- @tparam table owner { prefixes, folder } (see diskstore.owned); the first prefix
+--   names new disks
+-- @tparam[opt] function label_for function(found) -> label (default
+--   diskstore.next_label of the first prefix)
+-- @treturn number Disks claimed.
+function diskstore.claim(owner, label_for)
+  label_for = label_for or function()
+    return diskstore.next_label(owner.prefixes[1])
+  end
+  local claimed = 0
+  for _, found in ipairs(diskstore.drives()) do
+    local is_blank = diskstore.is_blank(found)
+    local holds_folder = owner.folder and fs.isDir(fs.combine(found.path, owner.folder))
+    if found.drive and (is_blank or (holds_folder and label_of(found) == nil)) then
+      if owner.folder then
+        fs.makeDir(fs.combine(found.path, owner.folder))
+      end
+      diskstore.env.disk.setLabel(found.drive, label_for(found))
+      claimed = claimed + 1
+    end
+  end
+  return claimed
+end
+
+local function disk_paths(owner)
   local paths = {}
-  for index, found in ipairs(diskstore.drives()) do
+  local found_drives = owner and diskstore.owned(owner) or diskstore.drives()
+  for index, found in ipairs(found_drives) do
     paths[index] = found.path
   end
   return paths
@@ -76,15 +167,27 @@ end
 --   computer       nil: disks only; "first": the computer before the disks (it spills
 --                  to disks when full); "last": disks first, the computer after
 --   computer_path  where on the computer (default "/var/<folder>")
+--   prefixes       label prefixes, e.g. { "MAIL-" }: the store uses only its own disks
+--                  (diskstore.owned) and store.claim takes blank ones
 -- @treturn table store
 function diskstore.open(folder, options)
   options = options or {}
   local store = {}
+  local owner = options.prefixes and { prefixes = options.prefixes, folder = folder } or nil
+
+  --- Claim every blank disk for this store (only with options.prefixes).
+  -- @treturn number Disks claimed.
+  function store.claim()
+    if not owner then
+      return 0
+    end
+    return diskstore.claim(owner)
+  end
 
   --- Every place the store may use right now, in the order they are filled.
   function store.places()
     local places = {}
-    for _, path in ipairs(disk_paths()) do
+    for _, path in ipairs(disk_paths(owner)) do
       places[#places + 1] = fs.combine(path, folder)
     end
     local computer = options.computer_path or fs.combine("/var", folder)
