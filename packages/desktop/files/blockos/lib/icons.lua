@@ -126,9 +126,10 @@ function icons.label_for(app)
   return ui.fit(app.short_title or app.title or "?", icons.CELL_WIDTH - 1)
 end
 
---- Relative luminance of a colour on this terminal (its real palette), 0 .. 1.
+--- Relative luminance of a colour in CC's standard palette (BlockOS never changes the
+-- palette; headless CraftOS-PC reports odd live values), 0 .. 1.
 function icons.luminance(colour)
-  local r, g, b = term.getPaletteColour(colour)
+  local r, g, b = term.nativePaletteColour(colour)
   local function channel(c)
     return c <= 0.03928 and c / 12.92 or ((c + 0.055) / 1.055) ^ 2.4
   end
