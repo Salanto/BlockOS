@@ -67,6 +67,7 @@ function app_catalog.installed_apps(installed)
           description = app.description,
           keep_open = app.keep_open == true,
           icon = type(app.icon) == "string" and app.icon or nil,
+          short_title = type(app.short_title) == "string" and app.short_title or nil,
           category = entry.category or "Other",
           package = name,
         }

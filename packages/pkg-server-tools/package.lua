@@ -10,7 +10,7 @@ return {
   optional = true,
   category = "Admin",
   apps = {
-    { command = "pkgserver", title = "Package server",
+    { command = "pkgserver", title = "Package server", short_title = "Packages",
       description = "Packages, disks and who may install what" },
   },
 }

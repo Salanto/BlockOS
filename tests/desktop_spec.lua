@@ -148,8 +148,8 @@ return function(t)
       found_more = found_more or item.target == "more"
     end
     t.ok(found_more, "windows that do not fit are behind +N")
-    -- Minecraft time starts with a sun or a moon, so it is not taken for real time.
-    t.ok(taskbar.clock_text("game"):match("^.%s%d+:%d%d$"), taskbar.clock_text("game"))
+    -- Just the time: easy to read (marks around it read as noise in CC's font).
+    t.ok(taskbar.clock_text("game"):match("^%d+:%d%d$"), taskbar.clock_text("game"))
     t.ok(taskbar.clock_text("real"):match("^%d+:%d%d$"), taskbar.clock_text("real"))
   end)
 
@@ -334,7 +334,14 @@ return function(t)
       for _, row in ipairs(sprite) do
         t.eq(#row, 6, name .. " rows are 6 dots")
       end
+      -- A cell shows two colours at most: a third would come out broken in-game.
+      t.ok(icons.colours_per_cell(sprite) <= 2, name .. " needs more than 2 colours a cell")
     end
+    t.eq(icons.colours_per_cell({ "kg....", "k.....", "......", "......", "......", "......" }),
+      3, "the check sees three colours in one cell")
+    t.eq(icons.label_for({ title = "This computer", short_title = "Computer" }), "Computer")
+    t.eq(icons.text_role_on(colours.blue), "icon_paper", "white text on the blue sky")
+    t.eq(icons.text_role_on(colours.lime), "icon_ink", "black text on the bright hill")
     local items = icons.layout({ { title = "Terminal" } }, 51, 18)
     icons.paint(canvas, items)
     t.eq(pixels.get(canvas, (items[1].x + 2) * 2, (items[1].y - 1) * 3),

@@ -61,8 +61,8 @@ config.define(desktop.PINNED_SETTING, {
   roams = true,
 })
 config.define(desktop.BIG_CLOCK_SETTING, {
-  description = "Show a large clock at the top right of the desktop.",
-  default = true,
+  description = "Show a large clock at the top right of the desktop (the taskbar always has one).",
+  default = false,
   type = "boolean",
   roams = true,
 })
@@ -343,7 +343,7 @@ function desktop.run(parent_shell, start_apps)
       if clock ~= "" then
         local theme = ui.theme()
         local x = canvas.pw - pixels.digits_width(clock) - 4
-        pixels.digits(canvas, x, 2, clock, theme.desktop_clock, theme.window_shadow)
+        pixels.digits(canvas, x, 2, clock, theme.desktop_clock) -- no shadow: 2 colours a cell
       end
       backdrop = { key = key, canvas = canvas, clock = clock }
     end
@@ -390,7 +390,7 @@ function desktop.run(parent_shell, start_apps)
   local function draw_backdrop()
     local canvas = backdrop_canvas()
     pixels.draw(canvas, frame_overlay(canvas))
-    icons.draw_labels(icon_items, selected_icon)
+    icons.draw_labels(icon_items, canvas, selected_icon)
   end
 
   local function tray()
@@ -402,6 +402,22 @@ function desktop.run(parent_shell, start_apps)
   local function draw_taskbar()
     bar_items = taskbar.layout(width, state.order, tray())
     taskbar.draw(bar_items, height, width, wm.focused(state), menu ~= nil and menu.is_start)
+    -- Without a mouse the Start button can't be clicked: the empty taskbar says how to
+    -- open it (quietly, where window buttons would be).
+    if not has_mouse and #state.order == 0 then
+      local x = #taskbar.START_LABEL + 2
+      local tray_x = width
+      for _, item in ipairs(bar_items) do
+        if item.target == "clock" or item.target == "notices" then
+          tray_x = math.min(tray_x, item.x)
+        end
+      end
+      local room = tray_x - x - 1
+      if room >= 8 then
+        ui.text_at(x, height, ui.fit(desktop.hint_text(false, room), room), "taskbar_text",
+          "taskbar")
+      end
+    end
   end
 
   local function draw_toasts()
@@ -414,10 +430,6 @@ function desktop.run(parent_shell, start_apps)
     with_screen(function()
       draw_backdrop()
       local focused = wm.focused(state)
-      if not focused and not menu then
-        local hint = " " .. desktop.hint_text(has_mouse, width - 4) .. " "
-        ui.text_at(2, height - 1, hint, "desktop_text", "desktop")
-      end
       for _, win in ipairs(state.stack) do
         if win.is_minimised then
           win.content.setVisible(false)
