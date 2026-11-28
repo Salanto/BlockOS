@@ -359,6 +359,12 @@ function logistics_tool.run(connection)
         ui.fit(row.label, 16), row.role, fill, depot)
     end,
     role = function(row) return row.role == "ignore" and "faint" or nil end,
+    -- How full each chest is, as a meter where the row has room.
+    after_row = function(row, y, free_x, width)
+      if row.size and row.size > 0 and not row.is_missing then
+        ui.row_meter(y, free_x, width, row.used / row.size)
+      end
+    end,
     hints = { { "m", "Map" }, { "f", "Find" }, { "l", "Label" }, { "s/i/o/x/t/c/y", "Role" },
       { "p", "Position" }, { "d", "Forget" } },
     keys = {

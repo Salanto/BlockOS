@@ -277,9 +277,11 @@ return function(t)
   t.it("the overview names places, and moves go by place name", function()
     with_storage("computer", function(import, repo, disk)
       repo.env.is_joined = function() return false end
+      repo.env.capacity = function() return 125000 end
       repo.store(encode(import, "alpha", "1.0.0"))
       local handlers = repo.handlers()
       local overview = handlers.overview({})
+      t.eq(overview.places[1].capacity, 125000, "capacity for the disk meters")
       t.eq(overview.storage, "computer")
       t.eq(overview.packages[1].place, "computer")
       t.eq(#overview.places, 2)

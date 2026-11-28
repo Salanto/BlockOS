@@ -195,10 +195,18 @@ end
 -- Disks tab
 ------------------------------------------------------------------------------
 
+-- The packages themselves are listed by v; the row has a meter of how full it is.
 local function describe_place(place)
   local where = place.name .. (place.drive and (" (" .. place.drive .. ")") or "")
-  return ui.pad(where, WHERE_WIDTH) .. " " .. ui.pad(kilobytes(place.free), 7) .. " "
-    .. #place.packages .. ": " .. table.concat(place.packages, ", ")
+  local count = #place.packages
+  return ui.pad(where, WHERE_WIDTH) .. " " .. ui.pad(kilobytes(place.free) .. " free", 10)
+    .. " " .. count .. (count == 1 and " pkg" or " pkgs")
+end
+
+local function place_meter(place, y, free_x, width)
+  if place.capacity and place.capacity > 0 then
+    ui.row_meter(y, free_x, width, 1 - place.free / place.capacity)
+  end
 end
 
 local function view_place(place)
@@ -226,6 +234,7 @@ local function disks_tab(state)
       return overview and overview.places, err
     end,
     describe = describe_place,
+    after_row = place_meter,
     role = function(place)
       if place.is_computer then
         return "dim"

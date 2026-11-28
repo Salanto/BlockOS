@@ -11,6 +11,8 @@
 -- hints = { { key, label }... }, keys = { [char] = function(row, app) }, rowless? = {
 -- [char] = true } }. An action runs with the selected row; actions listed in rowless
 -- also run on an empty list (e.g. "add"). The list is loaded again after each action.
+-- `after_row(row, y, free_x, width, is_selected)` may draw in the free space at the end of
+-- a visible row, from column free_x (e.g. ui.row_meter).
 -- @module tab_app
 
 local ui = import("ui")
@@ -83,6 +85,18 @@ function tab_app.run(spec)
     end
     local top, bottom = list_rows()
     ui.draw_list(app.list, lines, top, bottom, roles)
+    -- A tab may draw more in the free space at the end of each visible row (e.g. a meter).
+    if tab.after_row then
+      local width = ui.size()
+      for y = top, bottom do
+        local index = app.list.scroll + (y - top) + 1
+        local row = app.rows[index]
+        if row then
+          local free_x = 3 + #lines[index] + 1 -- rows start at column 3, after the pointer
+          tab.after_row(row, y, free_x, width, index == app.list.selected)
+        end
+      end
+    end
     if app.message then
       ui.line(height - 1, app.message, app.message_role)
     end

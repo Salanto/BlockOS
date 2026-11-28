@@ -473,6 +473,26 @@ function ui.meter(x, y, width, fraction, fill_role, empty_role)
   term.blit(table.concat(text), table.concat(fg), table.concat(bg))
 end
 
+ui.ROW_METER_MAX = 12
+ui.ROW_METER_MIN = 4
+
+--- A meter in the free space at the end of a list row (tab_app's after_row), up to 12
+-- cells, right-aligned; nothing when there is no room. Over 85% full it turns "warn".
+-- @tparam number y
+-- @tparam number free_x First free column.
+-- @tparam number width Screen width.
+-- @tparam number fraction 0 .. 1
+-- @treturn boolean Whether it was drawn.
+function ui.row_meter(y, free_x, width, fraction)
+  local room = width - free_x -- keep the last column free
+  if room < ui.ROW_METER_MIN then
+    return false
+  end
+  local meter_width = math.min(room, ui.ROW_METER_MAX)
+  ui.meter(width - meter_width, y, meter_width, fraction, fraction > 0.85 and "warn" or "ok")
+  return true
+end
+
 local PANEL_MAX_WIDTH = 36
 
 --- @treturn number The content width a panel will have on this screen.

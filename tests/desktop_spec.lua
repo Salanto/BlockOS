@@ -281,6 +281,38 @@ return function(t)
     t.eq(logo_text:sub(1, 2), "  ", "drawn at its own position")
   end)
 
+  t.it("rows of full-screen tools can carry a meter in their free space", function()
+    local import = t.fresh_import()
+    local ui = import("ui")
+    local screen = window.create(term.current(), 1, 1, 30, 8, false)
+    local previous = term.redirect(screen)
+    t.ok(ui.row_meter(1, 10, 30, 0.5), "drawn when there is room")
+    t.ok(not ui.row_meter(2, 28, 30, 0.5), "nothing when the row is nearly full")
+    term.redirect(previous)
+    local _, _, bg = screen.getLine(1)
+    local fill = colours.toBlit(ui.theme().ok)
+    t.eq(bg:sub(30 - ui.ROW_METER_MAX, 30 - ui.ROW_METER_MAX), fill, "right-aligned, 12 wide")
+    t.eq(bg:sub(30, 30), colours.toBlit(colours.black), "the last column stays free")
+
+    -- tab_app hands each visible row and its free column to after_row.
+    local seen = {}
+    previous = term.redirect(screen)
+    t.with_input(function()
+      import("tab_app").run({
+        title = "Test",
+        tabs = { {
+          title = "Rows",
+          load = function() return { { name = "a" }, { name = "bbb" } } end,
+          describe = function(row) return row.name end,
+          after_row = function(row, y, free_x) seen[#seen + 1] = row.name .. "@" .. free_x end,
+        } },
+      })
+    end, { { "char", "q" } })
+    term.redirect(previous)
+    t.eq(seen[1], "a@5", "the first row's free space starts after its text")
+    t.eq(seen[2], "bbb@7")
+  end)
+
   t.it("the Meadow wallpaper and the icon pictures paint in dots", function()
     local import = t.fresh_import()
     local pixels = import("pixels")

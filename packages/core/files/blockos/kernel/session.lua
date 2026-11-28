@@ -139,12 +139,27 @@ end
 local LOGO_MIN_HEIGHT = 17
 local LOGIN_HINTS = { { "Enter", "Next" } }
 
+-- With the desktop installed (and on), the login screen shows its wallpaper behind the
+-- panel, so signing in already looks like the desktop.
+local function draw_login_wallpaper(width, height)
+  local has_desktop, desktop = pcall(import, "desktop")
+  local has_wallpaper, wallpaper = pcall(import, "wallpaper")
+  if not (has_desktop and has_wallpaper and desktop.is_enabled()) then
+    return
+  end
+  local pixels = import("pixels")
+  local canvas = pixels.new(width, height - 2, colours.black)
+  wallpaper.paint(canvas, config.get_system(desktop.WALLPAPER_SETTING) or "meadow")
+  pixels.draw(canvas, nil, 1, 2)
+end
+
 -- Draws the login screen and returns where the two input fields go.
 local function draw_login_screen(message)
   local width, height = ui.size()
   local version = blockos and blockos.version or ""
   local hint = auth.login_hint()
   ui.clear()
+  draw_login_wallpaper(width, height)
   ui.header(1, "BlockOS " .. version, describe_device())
 
   local panel_top = nil
