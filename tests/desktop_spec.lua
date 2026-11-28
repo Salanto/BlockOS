@@ -250,9 +250,10 @@ return function(t)
     t.ok(lines.empty:find("Start"), "the taskbar: " .. lines.empty)
     t.ok(lines.terminal:find("Terminal"), "a Terminal window: " .. lines.terminal)
     -- The shell's prompt ("> ") is on screen, also after clicking into the window (the
-    -- front window used to go blank when the desktop redrew).
-    t.ok(lines.before_click:find("\n ?>"), "the prompt shows:\n" .. lines.before_click)
-    t.ok(lines.after_click:find("\n ?>"), "still there after a click:\n" .. lines.after_click)
+    -- front window used to go blank when the desktop redrew). Column 1 may show the
+    -- label of a desktop icon behind a window that starts at column 2.
+    t.ok(lines.before_click:find("\n.?>"), "the prompt shows:\n" .. lines.before_click)
+    t.ok(lines.after_click:find("\n.?>"), "still there after a click:\n" .. lines.after_click)
     t.ok(lines.start:find("Search"), "the Start menu opened")
     t.ok(not lines.closed:find("Terminal"), "closed: " .. lines.closed)
   end)
