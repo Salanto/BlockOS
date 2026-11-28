@@ -1,12 +1,14 @@
 -- mail-client service: tells a logged-in domain user about their mail.
 --
--- At login (a quick check, see domain.QUICK_SECONDS) and every few minutes it asks the
+-- Right after login (in the background) and every few minutes it asks the
 -- mail server how many messages are unread and shows a notice. New mail arrives at
 -- once: the server sends new_mail to the computer the user is logged in at; then the
 -- notice updates, the local event "blockos_mail" (from, unread) is queued for scripts,
 -- and the user's mail sound plays (blockos.mail.sound, a roaming setting).
 
 local CHECK_SECONDS = 300
+-- Queued at login: count the new user's mail in the background.
+local CHECK_EVENT = "blockos_mail_check"
 
 local function run()
   local events = import("events")
@@ -29,11 +31,12 @@ local function run()
     import("notices").set("mail", notice)
   end
 
-  -- Set for every login, so a notice never shows the previous user's mail.
+  -- Set for every login, so a notice never shows the previous user's mail. The count is
+  -- fetched by this service right after, so a slow mail server never holds up the login.
   import("session").set_login_hook("mail", function(user)
     show(nil)
     if is_domain_user(user) then
-      show(mail_client.notice(quick_unread(user)))
+      os.queueEvent(CHECK_EVENT)
     end
     return nil
   end)
@@ -78,6 +81,8 @@ local function run()
     elseif event == "timer" and a == timer then
       check()
       timer = os.startTimer(CHECK_SECONDS)
+    elseif event == CHECK_EVENT then
+      check()
     end
   end
 end

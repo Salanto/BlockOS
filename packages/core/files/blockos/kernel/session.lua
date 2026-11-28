@@ -64,7 +64,11 @@ function session.profile_for(user)
     end
   end
   if #runners > 0 then
+    local started = os.epoch("utc")
     parallel.waitForAll(table.unpack(runners))
+    -- A slow login is usually a hook waiting for a server (e.g. the domain controller).
+    log.info("session", "login hooks (%s) took %d ms", table.concat(names, ", "),
+      os.epoch("utc") - started)
   end
   for index in ipairs(names) do
     local ok, result = results[index][1], results[index][2]
