@@ -39,8 +39,9 @@ Either way, the first boot asks you to create an administrator account.
 - **Windows** have a shadow: drag the title bar to move, drag the shadow's corner to
   resize, double-click the title (or `+`) to maximise, `-` minimises, `x` closes. Ctrl+E
   opens the window menu, whose Move and Size work with the arrow keys. An app that fails
-  keeps its window with the error instead of vanishing. On basic computers and small
-  screens windows fill the screen.
+  keeps its window with the error instead of vanishing. On a computer's own screen
+  windows open maximised (it is too small to overlap them well; `+` makes one smaller),
+  and the tools leave out their own header inside a window; on big monitors they overlap.
 - **Drawn in dots**: CC's teletext characters split every cell into 2x3 dots, so the
   desktop has six times the screen's resolution where it matters: the wallpaper (Meadow,
   green hills under a blue sky; `set blockos.desktop.wallpaper plain` for a plain one),

@@ -364,6 +364,12 @@ return function(t)
     t.ok(#short <= 20 and short:sub(-1) ~= " ", "cut at a word: " .. short)
   end)
 
+  t.it("full-screen tools know when they are inside a desktop window", function()
+    local import = t.fresh_import()
+    local desktop = import("desktop")
+    t.ok(not desktop.owns(term.current()), "no desktop running: not a window")
+  end)
+
   t.it("the desktop can be switched off per computer", function()
     local import = t.fresh_import()
     local desktop = import("desktop")
@@ -380,6 +386,11 @@ return function(t)
     desktop.runner_path = function()
       return "/" .. fs.combine(t.repo, "packages/desktop/files/blockos/lib/desktop_app.lua")
     end
+    -- The launcher runs as a real app: its command on the path, the globals it uses.
+    local path_before = shell.path()
+    shell.setPath("/" .. fs.combine(t.repo, "packages/desktop/files/blockos/bin") .. ":"
+      .. path_before)
+    _G.blockos = { ui = import("ui"), pkg = import("pkg") }
     local screen = window.create(term.current(), 1, 1, 51, 19, false)
     local previous = term.redirect(screen)
     local lines = {}
@@ -426,8 +437,14 @@ return function(t)
         ctrl(keys.n) -- notices and the clock, by keyboard
         sleep(0.2)
         lines.notices = screen_text()
+        os.queueEvent("key", keys.backspace, false) -- close the notices
+        sleep(0.1)
+        desktop.open("apps", "Apps")
+        sleep(0.5)
+        lines.apps = screen_text()
       end)
     term.redirect(previous)
+    shell.setPath(path_before)
     t.ok(ok, tostring(err))
     t.ok(lines.empty:find("Start"), "the taskbar: " .. lines.empty)
     t.ok(lines.terminal:find("Terminal"), "a Terminal window: " .. lines.terminal)
@@ -442,5 +459,17 @@ return function(t)
     t.ok(lines.still_broken:find("Broken"), "Ctrl alone does not close it: " .. lines.still_broken)
     t.ok(lines.notices:find("Minecraft time"), "Ctrl+N lists the clock and notices:\n"
       .. lines.notices)
+    -- The launcher fills the screen: title bar, then its tabs at once (no second
+    -- "Apps" header), and it does not list itself.
+    local apps_rows = {}
+    for row in (lines.apps .. "\n"):gmatch("(.-)\n") do
+      apps_rows[#apps_rows + 1] = row
+    end
+    t.ok(apps_rows[1]:find("Apps") and apps_rows[1]:find("x"), "the title bar:\n" .. lines.apps)
+    t.ok(apps_rows[2]:find("1 Apps") and apps_rows[2]:find("2 Get apps"),
+      "the tabs right under the title bar:\n" .. lines.apps)
+    t.ok(not lines.apps:find("Open apps and get new"), "the launcher lists itself:\n"
+      .. lines.apps)
+    t.ok(lines.apps:find("Terminal"), "it lists the apps:\n" .. lines.apps)
   end)
 end

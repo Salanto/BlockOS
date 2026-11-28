@@ -254,7 +254,8 @@ minutes marks the service `failed`. `condition` returning false marks it `n/a`.
 - One session code path: with the optional `desktop` package every device gets the desktop,
   a point-and-click UI like Windows (taskbar with Start, window buttons and tray; windows
   that move, resize, minimise and maximise, `wm`; desktop icons; right-click menus; toasts;
-  Ctrl shortcuts for everything; basic computers and small screens get maximised windows).
+  Ctrl shortcuts for everything; windows open maximised below 60 columns, i.e. on a
+  computer's own screen; tab_app leaves out its header inside a window, `desktop.owns`).
   It draws into one off-screen buffer (no flicker) and only the window in front writes to
   the screen directly. Accessibility: every text pair in the desktop roles has a contrast
   of 4.5:1 or more with CC's palette (greyscale too), no state is shown by colour alone
