@@ -304,7 +304,7 @@ return function(t)
           title = "Rows",
           load = function() return { { name = "a" }, { name = "bbb" } } end,
           describe = function(row) return row.name end,
-          after_row = function(row, y, free_x) seen[#seen + 1] = row.name .. "@" .. free_x end,
+          after_row = function(row, _, free_x) seen[#seen + 1] = row.name .. "@" .. free_x end,
         } },
       })
     end, { { "char", "q" } })
