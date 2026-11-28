@@ -3,7 +3,7 @@ return {
   name = "desktop",
   version = "0.0.0-dev",
   kind = "tools",
-  description = "The desktop: a top bar with clock and notices, apps launcher, app switching",
+  description = "The desktop: taskbar with Start, windows, desktop icons, Get apps",
   depends = { core = ">=0.1.0-0" },
   optional = true,
   category = "System",
