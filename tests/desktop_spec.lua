@@ -1,6 +1,11 @@
 -- The desktop: the apps catalog, the window manager, taskbar, menus, icons and toasts,
 -- and the session loop itself on an off-screen window.
 return function(t)
+  -- The colour a theme role has on this computer.
+  local function ui_colour(import, role)
+    return import("ui").theme()[role]
+  end
+
   local function compare(a, b)
     if a == b then
       return 0
@@ -214,23 +219,74 @@ return function(t)
     t.ok(toasts.clear(state))
   end)
 
-  t.it("the wallpaper draws two colours per cell from a 2x3 picture", function()
+  t.it("dots: two colours per cell from 2x3 dots, canvases and overlays", function()
     local import = t.fresh_import()
-    local wallpaper = import("wallpaper")
-    local char, fg, bg = wallpaper.cell({ 1, 1, 1, 1, 1, 1 })
+    local pixels = import("pixels")
+    local char, fg, bg = pixels.cell({ 1, 1, 1, 1, 1, 1 })
     t.eq(char:byte(), 128, "one colour: an empty teletext cell")
     t.eq(fg, 1, "no second colour")
     t.eq(bg, 1)
-    char, fg, bg = wallpaper.cell({ 2, 2, 1, 1, 1, 1 })
+    char, fg, bg = pixels.cell({ 2, 2, 1, 1, 1, 1 })
     t.eq(char:byte(), 128 + 1 + 2, "top row in the text colour")
     t.eq(fg, 2)
     t.eq(bg, 1)
-    local rows = wallpaper.render("meadow", 51, 18)
-    t.eq(#rows, 18)
-    t.eq(#rows[1][1], 51)
-    t.eq(#rows[18][3], 51)
+
+    local canvas = pixels.new(4, 2, colours.blue)
+    t.eq(canvas.pw, 8)
+    t.eq(canvas.ph, 6)
+    pixels.set(canvas, 0, 0, colours.white)
+    pixels.set(canvas, 99, 99, colours.white) -- outside: ignored
+    t.eq(pixels.get(canvas, 0, 0), colours.white)
+    local rows = pixels.rows(canvas)
+    t.eq(#rows, 2)
+    t.eq(#rows[1][1], 4)
+    t.eq(rows[1][1]:byte(1), 128 + 1, "the top-left dot")
+    t.eq(rows[1][2]:sub(1, 1), colours.toBlit(colours.white))
+
+    pixels.sprite(canvas, 2, 3, { "w.", ".w" }, { w = colours.red })
+    t.eq(pixels.get(canvas, 2, 3), colours.red)
+    t.eq(pixels.get(canvas, 3, 3), colours.blue, "a dot is see-through")
+    t.eq(pixels.digits_width("12:34"), 3 * 4 + 1 + 4, "four digits, a colon, gaps")
+
+    local overlay = pixels.new_overlay()
+    pixels.overlay_set(canvas, overlay, 7, 5, colours.black)
+    t.ok(overlay.rows[1] and not overlay.rows[0], "only the row it touches")
+    t.eq(pixels.get(canvas, 7, 5), colours.blue, "an overlay leaves the canvas alone")
+    local screen = window.create(term.current(), 1, 1, 4, 2, false)
+    local previous = term.redirect(screen)
+    pixels.draw(canvas, overlay)
+    term.redirect(previous)
+    local _, _, second_bg = screen.getLine(2)
+    t.eq(second_bg:sub(4, 4), colours.toBlit(colours.black),
+      "the bottom-right dot of the last cell is the overlay's")
+  end)
+
+  t.it("the Meadow wallpaper and the icon pictures paint in dots", function()
+    local import = t.fresh_import()
+    local pixels = import("pixels")
+    local wallpaper = import("wallpaper")
+    local icons = import("icons")
     t.ok(wallpaper.meadow(0, 0, 102, 54):find("sky"), "sky at the top")
     t.ok(wallpaper.meadow(60, 53, 102, 54):find("hill"), "the hill at the bottom")
+    local canvas = pixels.new(51, 18, colours.black)
+    wallpaper.paint(canvas, "meadow")
+    t.ok(pixels.get(canvas, 0, 0) ~= colours.black, "painted")
+    t.eq(#pixels.rows(canvas), 18)
+
+    t.eq(icons.sprite_for({ title = "Mail" }), "mail")
+    t.eq(icons.sprite_for({ title = "Something", category = "Storage" }), "storage")
+    t.eq(icons.sprite_for({ title = "Mine", icon = "turtle" }), "turtle", "an app's own icon")
+    t.eq(icons.sprite_for({ title = "Odd" }), "window")
+    for name, sprite in pairs(icons.SPRITES) do
+      t.eq(#sprite, 6, name .. " is 6 rows")
+      for _, row in ipairs(sprite) do
+        t.eq(#row, 6, name .. " rows are 6 dots")
+      end
+    end
+    local items = icons.layout({ { title = "Terminal" } }, 51, 18)
+    icons.paint(canvas, items)
+    t.eq(pixels.get(canvas, (items[1].x + 2) * 2, (items[1].y - 1) * 3),
+      ui_colour(import, "icon_ink"), "the terminal picture's top-left dot")
   end)
 
   t.it("window titles are numbered and the hint fits the device", function()

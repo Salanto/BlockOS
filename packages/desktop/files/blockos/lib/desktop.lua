@@ -28,6 +28,7 @@ local device = import("device")
 local icons = import("icons")
 local menus = import("menus")
 local notices = import("notices")
+local pixels = import("pixels")
 local taskbar = import("taskbar")
 local toasts = import("toasts")
 local ui = import("ui")
@@ -40,6 +41,7 @@ desktop.ENABLED_SETTING = "blockos.desktop.enabled"
 desktop.CLOCK_SETTING = "blockos.desktop.clock"
 desktop.PINNED_SETTING = "blockos.desktop.pinned"
 desktop.WALLPAPER_SETTING = "blockos.desktop.wallpaper"
+desktop.BIG_CLOCK_SETTING = "blockos.desktop.big_clock"
 
 config.define(desktop.ENABLED_SETTING, {
   description = "Use the desktop (taskbar, Start, windows) on this computer.",
@@ -56,6 +58,12 @@ config.define(desktop.PINNED_SETTING, {
   description = "Apps shown as icons on the desktop (their titles).",
   default = { "Terminal", "Apps", "This computer" },
   type = "table",
+  roams = true,
+})
+config.define(desktop.BIG_CLOCK_SETTING, {
+  description = "Show a large clock at the top right of the desktop.",
+  default = true,
+  type = "boolean",
   roams = true,
 })
 config.define(desktop.WALLPAPER_SETTING, {
@@ -275,29 +283,78 @@ function desktop.run(parent_shell, start_apps)
     ui.text_at(wm.button_x(win, "close"), win.y, " x ", close_role, close_background)
   end
 
-  -- A one-cell shadow on the right and below shows where a window ends; its corner is the
-  -- resize handle (drawn as a small diagonal mark).
-  local function draw_shadow(win)
-    if win.is_maximised then
-      return
+  local function big_clock_text()
+    if config.get(desktop.BIG_CLOCK_SETTING) == false then
+      return ""
     end
-    for y = win.y + 1, math.min(win.y + win.h - 1, height - 1) do
-      ui.text_at(win.x + win.w, y, " ", "window_shadow", "window_shadow")
+    local is_real = config.get(desktop.CLOCK_SETTING) == "real"
+    return textutils.formatTime(is_real and os.time("local") or os.time(), true)
+  end
+
+  -- The wallpaper, the icon pictures and the large clock, painted in dots once and kept
+  -- until one of them changes (the clock: once a minute).
+  local function backdrop_canvas()
+    local name = config.get(desktop.WALLPAPER_SETTING) or "meadow"
+    local clock = big_clock_text()
+    local titles = {}
+    for _, item in ipairs(icon_items) do
+      titles[#titles + 1] = item.app.title
     end
-    if win.y + win.h <= height - 1 then
-      ui.text_at(win.x + 1, win.y + win.h, string.rep(" ", win.w - 1), "window_shadow",
-        "window_shadow")
-      ui.text_at(win.x + win.w, win.y + win.h, "\127", "window_title_text", "window_shadow")
+    local key = table.concat({ name, width, height, clock, table.concat(titles, ",") }, "|")
+    if not backdrop or backdrop.key ~= key then
+      local canvas = pixels.new(width, height - 1, colours.black)
+      wallpaper.paint(canvas, name)
+      icons.paint(canvas, icon_items)
+      if clock ~= "" then
+        local theme = ui.theme()
+        local x = canvas.pw - pixels.digits_width(clock) - 4
+        pixels.digits(canvas, x, 2, clock, theme.desktop_clock, theme.window_shadow)
+      end
+      backdrop = { key = key, canvas = canvas, clock = clock }
     end
+    return backdrop.canvas
+  end
+
+  -- One dot wide on top of the backdrop: a thin outline left of and above each window, a
+  -- soft shadow right of and below it with a grip in the corner (the resize handle), and
+  -- a light edge above the taskbar.
+  local function frame_overlay(canvas)
+    local theme = ui.theme()
+    local overlay = pixels.new_overlay()
+    local function dot(x, y, colour)
+      pixels.overlay_set(canvas, overlay, x, y, colour)
+    end
+    for _, win in ipairs(state.stack) do
+      if not win.is_minimised and not win.is_maximised then
+        local left, top = (win.x - 1) * 2, (win.y - 1) * 3
+        local right, bottom = (win.x + win.w - 1) * 2, (win.y + win.h - 1) * 3
+        for x = left - 1, right - 1 do
+          dot(x, top - 1, theme.window_outline)
+        end
+        for y = top, bottom - 1 do
+          dot(left - 1, y, theme.window_outline)
+        end
+        for y = top + 1, bottom do
+          dot(right, y, theme.window_shadow)
+        end
+        for x = left + 1, right do
+          dot(x, bottom, theme.window_shadow)
+        end
+        dot(right + 1, bottom + 1, theme.window_outline)
+        dot(right, bottom + 2, theme.window_outline)
+        dot(right + 1, bottom + 2, theme.window_outline)
+      end
+    end
+    for x = 0, canvas.pw - 1 do
+      dot(x, canvas.ph - 1, theme.taskbar_edge)
+    end
+    return overlay
   end
 
   local function draw_backdrop()
-    local name = config.get(desktop.WALLPAPER_SETTING) or "meadow"
-    local key = name .. "|" .. width .. "x" .. (height - 1)
-    if not backdrop or backdrop.key ~= key then
-      backdrop = { key = key, rows = wallpaper.render(name, width, height - 1) }
-    end
-    wallpaper.draw(backdrop.rows)
+    local canvas = backdrop_canvas()
+    pixels.draw(canvas, frame_overlay(canvas))
+    icons.draw_labels(icon_items, selected_icon)
   end
 
   local function tray()
@@ -320,7 +377,6 @@ function desktop.run(parent_shell, start_apps)
     screen.setVisible(false)
     with_screen(function()
       draw_backdrop()
-      icons.draw(icon_items, selected_icon)
       local focused = wm.focused(state)
       if not focused and not menu then
         local hint = " " .. desktop.hint_text(has_mouse, width - 4) .. " "
@@ -330,7 +386,6 @@ function desktop.run(parent_shell, start_apps)
         if win.is_minimised then
           win.content.setVisible(false)
         else
-          draw_shadow(win)
           draw_frame(win, win == focused)
           -- Copy its buffer into the screen. setVisible(true) alone does nothing for the
           -- window in front (already visible), which the wallpaper just painted over.
@@ -1031,7 +1086,9 @@ function desktop.run(parent_shell, start_apps)
         visible = visible + 1
       end
     end
-    if visible > 1 then
+    -- The large clock is part of the backdrop: a new minute repaints it.
+    local is_new_minute = backdrop ~= nil and backdrop.clock ~= big_clock_text()
+    if visible > 1 or is_new_minute then
       needs_redraw = true
     elseif not needs_redraw then
       with_screen(draw_taskbar) -- just the clock
