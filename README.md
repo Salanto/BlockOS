@@ -214,7 +214,9 @@ the computer only when every disk is full; packages on the computer move to a di
 one has room (for example a new floppy), and a warning shows while they cannot.
 It registers itself in the domain,
 so other computers install and update from it right away: `pkg` uses a package server when it
-finds one (setting, domain record or the network) and GitHub otherwise (`--github` forces it).
+finds one (setting, domain record or the network). In a domain that is the only place packages
+come from (computer roles and Get apps too): GitHub only on request (`pkg ... --github`, `g`
+in Get apps). Without a domain, `pkg` uses GitHub when it finds no server.
 `pkgserver allow <name> <group>` limits a package to a group.
 
 `pkgserver` on its own opens the manager (full screen, like `dsa`): a Packages tab (import,

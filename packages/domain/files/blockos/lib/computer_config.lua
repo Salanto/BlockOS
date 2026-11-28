@@ -142,7 +142,10 @@ local function desired_and_index()
   if not desired then
     return nil, "cannot get this computer's roles: " .. tostring(err)
   end
-  local source = computer_config.source()
+  local source, source_error = computer_config.source()
+  if not source then
+    return nil, source_error
+  end
   local index, index_error = source.index()
   if not index then
     return nil, "cannot read " .. source.describe() .. ": " .. tostring(index_error)
@@ -180,18 +183,13 @@ function computer_config.preview()
   }
 end
 
---- Where packages come from: the package server when one is found, else GitHub
--- (the same choice `pkg` makes without flags).
+--- Where packages come from: the domain's package server, never GitHub by itself (the
+-- same choice `pkg` makes without flags, see pkg_remote.default_source).
+-- @treturn[1] table A source.
+-- @treturn[2] nil
+-- @treturn[2] string error message
 function computer_config.source()
-  local pkg = import("pkg")
-  local found, pkg_remote = pcall(import, "pkg_remote")
-  if found then
-    local id, label = pkg_remote.find_server()
-    if id then
-      return pkg_remote.source(id, label)
-    end
-  end
-  return pkg.github_source()
+  return import("pkg_remote").default_source()
 end
 
 --- Fetch this computer's config, apply its settings, and fetch the packages to change.

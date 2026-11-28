@@ -77,16 +77,17 @@ end
 -- Get apps (what the package source offers)
 ------------------------------------------------------------------------------
 
--- The source pkg would install from: a package server if one is found, else GitHub.
-local function find_source()
-  local found, pkg_remote = pcall(import, "pkg_remote")
-  if found then
-    local id, label = pkg_remote.find_server()
-    if id then
-      return pkg_remote.source(id, label)
-    end
+-- The source pkg would install from without flags (in a domain: its package server
+-- only), or GitHub when asked for with g.
+local function find_source(from_github)
+  if from_github then
+    return pkg.github_source()
   end
-  return pkg.github_source()
+  local found, pkg_remote = pcall(import, "pkg_remote")
+  if not found then
+    return pkg.github_source()
+  end
+  return pkg_remote.default_source()
 end
 
 local function describe_offer(row)
@@ -160,12 +161,20 @@ local function get_apps_tab(state)
     end,
     describe = describe_offer,
     role = offer_role,
-    hints = { { "Enter", "Details" }, { "i", "Install" }, { "u", "Update" }, { "d", "Remove" } },
+    hints = { { "Enter", "Details" }, { "i", "Install" }, { "u", "Update" }, { "d", "Remove" },
+      { "g", "GitHub" } },
+    rowless = { g = true },
     keys = {
       enter = function(row)
         if action_on(row) then
           show_details(row, state.index())
         end
+      end,
+      -- GitHub only on request: g switches to the latest release and back.
+      g = function(_, view)
+        state.use_github(not state.from_github)
+        view.set_message(state.from_github and "Showing the latest GitHub release (g: back)."
+          or "Showing the package server.", "dim")
       end,
       i = function(row, view)
         if not action_on(row) then
@@ -176,7 +185,7 @@ local function get_apps_tab(state)
           return
         end
         run_pkg("Install " .. row.name .. "? The computer restarts afterwards.", "install",
-          row.name)
+          row.name, state.flag())
       end,
       u = function(row, view)
         if not action_on(row) then
@@ -186,7 +195,8 @@ local function get_apps_tab(state)
           view.set_message(row.name .. " has no update.", "dim")
           return
         end
-        run_pkg("Update BlockOS and its packages? The computer restarts afterwards.", "update")
+        run_pkg("Update BlockOS and its packages? The computer restarts afterwards.", "update",
+          state.flag())
       end,
       d = function(row, view)
         if not action_on(row) then
@@ -204,15 +214,31 @@ local function get_apps_tab(state)
 end
 
 -- The source's index, fetched once per run of the launcher (it changes rarely).
-local state = {}
+local state = { from_github = false }
 local cached, cached_error = nil, nil
 function state.index()
-  if not cached then
-    local source = find_source()
-    cached, cached_error = source.index()
-    state.describe = source.describe()
+  if not cached and not cached_error then
+    local source, source_error = find_source(state.from_github)
+    if source then
+      cached, cached_error = source.index()
+      state.describe = source.describe()
+    else
+      cached_error = source_error
+      state.describe = nil
+    end
   end
   return cached, cached_error
+end
+
+--- Switch between the default source and GitHub (fetched again).
+function state.use_github(from_github)
+  state.from_github = from_github
+  cached, cached_error = nil, nil
+end
+
+--- The pkg flag for the source shown (nil: pkg's own default, the same one).
+function state.flag()
+  return state.from_github and "--github" or nil
 end
 
 import("tab_app").run({

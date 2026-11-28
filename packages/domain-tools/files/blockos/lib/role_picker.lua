@@ -11,17 +11,14 @@ role_picker.HIDDEN_KINDS = { base = true, protocol = true, library = true }
 
 --- Where packages and the screen come from (tests replace these).
 role_picker.env = {
-  -- The index of the source pkg installs from: a package server if one is found,
-  -- else the latest GitHub release.
+  -- The index of the source pkg installs from without flags: in a domain its package
+  -- server only (pkg_remote.default_source); roles are applied from there too.
   index = function()
-    local found, pkg_remote = pcall(import, "pkg_remote")
-    if found then
-      local id, label = pkg_remote.find_server()
-      if id then
-        return pkg_remote.source(id, label).index()
-      end
+    local source, err = import("pkg_remote").default_source()
+    if not source then
+      return nil, err
     end
-    return import("pkg").github_source().index()
+    return source.index()
   end,
   installed = function() return import("pkg").installed() end,
   checklist = function(spec) return import("ui").checklist(spec) end,
