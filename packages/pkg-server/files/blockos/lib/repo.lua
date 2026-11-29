@@ -180,6 +180,11 @@ local function repo_dir(root)
   return fs.combine(root, REPO_DIR)
 end
 
+-- Where a transaction that moves packages keeps its journal (fsx.transaction).
+local function journal_path()
+  return paths.top("var/blockos-repo.journal")
+end
+
 --- How long a scan of the drives is reused (packages change only through store, which
 -- forgets it; a floppy taken out or put in is noticed at once).
 repo.SCAN_SECONDS = 30
@@ -214,6 +219,7 @@ function repo.scan()
   if scan_cache and roots == scan_roots and os.clock() - scan_at < repo.SCAN_SECONDS then
     return copy_scan(scan_cache)
   end
+  fsx.recover(journal_path()) -- a move a crash cut off is finished (or undone) first
   scan_roots = roots
   local found = {}
   for _, root in ipairs(repo.roots()) do
@@ -233,8 +239,10 @@ function repo.scan()
   return copy_scan(found)
 end
 
+-- The .meta goes first: a package is listed by its .meta, so a crash in between
+-- leaves an unlisted .pkg, never a listed package that cannot be read.
 local function remove_copy(root, name)
-  for _, extension in ipairs({ ".pkg", ".meta" }) do
+  for _, extension in ipairs({ ".meta", ".pkg" }) do
     local path = fs.combine(repo_dir(root), name .. extension)
     if fs.exists(path) then
       fs.delete(path)
@@ -246,6 +254,23 @@ local function remove_everywhere(name)
   for _, root in ipairs(repo.roots()) do
     remove_copy(root, name)
   end
+end
+
+-- Put a package's two files at `root` and remove every other copy, as one transaction:
+-- a crash leaves the old copy or the new one, never half of each or none.
+local function place_copy(name, root, raw, meta_text)
+  local transaction = fsx.transaction(journal_path())
+  local dir = repo_dir(root)
+  transaction.write(fs.combine(dir, name .. ".pkg"), raw)
+  transaction.write(fs.combine(dir, name .. ".meta"), meta_text)
+  for _, other in ipairs(repo.roots()) do
+    if other ~= root then
+      transaction.delete(fs.combine(repo_dir(other), name .. ".meta"))
+      transaction.delete(fs.combine(repo_dir(other), name .. ".pkg"))
+    end
+  end
+  scan_cache = nil
+  return transaction.commit()
 end
 
 -- The first place (in fill order) with room for a package, other than `skip`.
@@ -284,15 +309,16 @@ function repo.store(raw)
     sum = pkg.checksum(raw),
   }
   local meta_text = textutils.serialise(meta)
-  scan_cache = nil -- the next scan sees the new package
-  remove_everywhere(manifest.name)
+  -- The old copy stays until the new one is complete (see place_copy), so the room
+  -- needed is the whole new package.
   local root = first_root_with_room(#raw + #meta_text + SPARE_BYTES)
   if not root then
     return nil, "no room for " .. manifest.name .. ": add a disk drive with a floppy"
   end
-  local dir = repo_dir(root)
-  fsx.write(fs.combine(dir, manifest.name .. ".pkg"), raw)
-  fsx.write(fs.combine(dir, manifest.name .. ".meta"), meta_text)
+  local placed, place_error = place_copy(manifest.name, root, raw, meta_text)
+  if not placed then
+    return nil, place_error
+  end
   return meta
 end
 
@@ -346,16 +372,7 @@ function repo.move(name, root)
   if repo.free(root) < #raw + #meta_text + SPARE_BYTES then
     return nil, "not enough room on " .. root
   end
-  -- Copy first: an interrupted move leaves two copies, never none.
-  fsx.write(fs.combine(repo_dir(root), name .. ".pkg"), raw)
-  fsx.write(fs.combine(repo_dir(root), name .. ".meta"), meta_text)
-  for _, other in ipairs(repo.roots()) do
-    if other ~= root then
-      remove_copy(other, name)
-    end
-  end
-  scan_cache = nil
-  return true
+  return place_copy(name, root, raw, meta_text)
 end
 
 --- Store every package of a source (an install disk or a GitHub release).
@@ -426,10 +443,7 @@ local function move_to_disk(computer, name)
   if not target then
     return false
   end
-  fsx.write(fs.combine(repo_dir(target), name .. ".pkg"), raw)
-  fsx.write(fs.combine(repo_dir(target), name .. ".meta"), meta_text)
-  remove_copy(computer, name)
-  return true
+  return place_copy(name, target, raw, meta_text) == true
 end
 
 --- With disks preferred, move the packages kept on the computer to disks with room.

@@ -96,6 +96,102 @@ function fsx.delete(path)
   end
 end
 
+------------------------------------------------------------------------------
+-- Transactions: several files, maybe on several disks, changed all or not at all
+------------------------------------------------------------------------------
+--
+-- Moving data from one disk to another (a mailbox, a package) is a write there and a
+-- delete here; a package is two files. A transaction makes such a change atomic:
+--   1. the journal (on the computer's own disk) is written: state "prepare", the paths
+--   2. every new file is written next to its place as `path.new`
+--   3. the journal is rewritten with state "commit": from here on the change happens
+--   4. each `path.new` is moved into place, then the deletes run; the journal goes
+-- fsx.recover settles a journal left by a crash: before the commit it removes the
+-- `.new` files (nothing changed), after it does steps 4 again (every step can repeat).
+
+--- Suffix of a file staged by a transaction.
+fsx.STAGED = ".new"
+
+local function apply_plan(plan)
+  local written = {}
+  for _, path in ipairs(plan.writes or {}) do
+    written[path] = true
+    local staged = path .. fsx.STAGED
+    if fs.exists(staged) then
+      if fs.exists(path) then
+        fs.delete(path)
+      end
+      fs.move(staged, path)
+    end
+  end
+  for _, path in ipairs(plan.deletes or {}) do
+    if not written[path] then
+      fsx.delete(path)
+    end
+  end
+end
+
+--- Settle a transaction a crash interrupted (see above). Safe to call any time.
+-- @tparam string journal The journal's path.
+-- @treturn boolean True if there was one.
+function fsx.recover(journal)
+  if not fs.exists(journal) and not fs.exists(journal .. ".tmp") then
+    return false
+  end
+  local plan = fsx.read_table(journal)
+  if plan and plan.state == "commit" then
+    apply_plan(plan)
+  elseif plan then
+    for _, path in ipairs(plan.writes or {}) do
+      if fs.exists(path .. fsx.STAGED) then
+        fs.delete(path .. fsx.STAGED)
+      end
+    end
+  end
+  fsx.delete(journal)
+  return true
+end
+
+--- Start a change to several files that happens completely or not at all.
+-- @tparam string journal Where to keep the journal: on the computer's own disk, which
+--   does not go away like a floppy.
+-- @treturn table { write(path, data), delete(path), commit() -> true | nil, err }
+function fsx.transaction(journal)
+  fsx.recover(journal)
+  local writes, deletes = {}, {}
+  local transaction = {}
+
+  function transaction.write(path, data)
+    writes[#writes + 1] = { path = path, data = data }
+  end
+
+  function transaction.delete(path)
+    deletes[#deletes + 1] = path
+  end
+
+  function transaction.commit()
+    local plan = { state = "prepare", writes = {}, deletes = deletes }
+    for index, write in ipairs(writes) do
+      plan.writes[index] = write.path
+    end
+    fsx.write_table(journal, plan)
+    for _, write in ipairs(writes) do
+      local ok, err = pcall(fsx.write_raw, write.path .. fsx.STAGED, write.data)
+      if not ok then
+        fsx.recover(journal) -- still "prepare": the staged files go, nothing changed
+        return nil, tostring(err)
+      end
+    end
+    plan.state = "commit"
+    fsx.write_table(journal, plan)
+    apply_plan(plan)
+    fsx.delete(journal)
+    return true
+  end
+
+  return transaction
+end
+
 --- Tidy up after writes that were cut off (e.g. the chunk unloaded mid-save).
 --
 -- For every `name.tmp` in `dir`: if `name` exists, the temp file is a leftover

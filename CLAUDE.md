@@ -182,7 +182,8 @@ network from any computer and never depend on it (installing tools must not star
 (`alerts-protocol`, `alerts-hub`, `alerts-tools`).
 
 Shared kernel/lib helpers worth knowing before writing another copy: `events` (per-coroutine
-event buffering), `lock`, `diskstore` (data on disk drives, spilling to the next one;
+event buffering), `fsx.transaction` (several files, also on several disks, changed all or not at
+all: moves between disks go through it), `lock`, `diskstore` (data on disk drives, spilling to the next one;
 `diskstore.claim` takes blank floppies for one server by label prefix: `MAIL-`, `PKG-`),
 `notices`, `ui.checklist` (let people tick from what exists instead of typing names),
 `alerts` (`alerts.raise`: tell the network's alert hub something needs

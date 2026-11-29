@@ -167,6 +167,8 @@ end
 --   computer       nil: disks only; "first": the computer before the disks (it spills
 --                  to disks when full); "last": disks first, the computer after
 --   computer_path  where on the computer (default "/var/<folder>")
+--   journal        where a move between disks keeps its journal (default
+--                  "/var/<folder>.journal" on the computer; see fsx.transaction)
 --   prefixes       label prefixes, e.g. { "MAIL-" }: the store uses only its own disks
 --                  (diskstore.owned) and store.claim takes blank ones
 -- @treturn table store
@@ -174,6 +176,9 @@ function diskstore.open(folder, options)
   options = options or {}
   local store = {}
   local owner = options.prefixes and { prefixes = options.prefixes, folder = folder } or nil
+  -- A move between disks is a transaction; one a crash cut off is settled now.
+  local journal = options.journal or import("paths").top("var/" .. folder .. ".journal")
+  fsx.recover(journal)
 
   --- Claim every blank disk for this store (only with options.prefixes).
   -- @treturn number Disks claimed.
@@ -254,11 +259,19 @@ function diskstore.open(folder, options)
     for _, place in ipairs(candidates) do
       local is_current = place == current
       if fits(place, #text, is_current and old_size or 0) then
-        local ok = pcall(fsx.write, entry_path(place, key), text)
+        local ok
+        if current and not is_current then
+          -- Moving to another disk: the new copy and removing the old one happen
+          -- together, so a crash never leaves two copies (the older one would win).
+          local transaction = fsx.transaction(journal)
+          transaction.write(entry_path(place, key), text)
+          transaction.delete(entry_path(current, key))
+          local done, committed = pcall(transaction.commit)
+          ok = done and committed
+        else
+          ok = pcall(fsx.write, entry_path(place, key), text)
+        end
         if ok then
-          if current and not is_current then
-            fs.delete(entry_path(current, key))
-          end
           return place
         end
       end
