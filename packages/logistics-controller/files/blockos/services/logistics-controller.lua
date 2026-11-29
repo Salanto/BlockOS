@@ -226,6 +226,10 @@ local function run(ctx)
 
   local ok, err = pcall(parallel.waitForAny,
     function() rpc.serve(logistics_client.PROTOCOL, handlers) end,
+    -- Several runners, so a slow crossing does not hold up deliveries and crafting
+    -- pushes behind it (each job waits on its own rpc calls).
+    work_loop,
+    work_loop,
     work_loop,
     function()
       -- Levels held back by the 2 s limit (or the warm-up) are checked here.

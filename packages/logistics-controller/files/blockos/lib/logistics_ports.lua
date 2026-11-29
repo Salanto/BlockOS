@@ -89,7 +89,8 @@ end
 function logistics_ports.new(config, save)
   config.ports = config.ports or {}
   -- Pairing runs alone; crossings share the main cable with each other.
-  local ports = { attempts = {}, lock = import("lock").new() }
+  -- in_use: [node/handle] = crossings running through that port now.
+  local ports = { attempts = {}, lock = import("lock").new(), in_use = {} }
 
   -- Chests already paired to a port (never chosen for another).
   local function paired_chests(except)
@@ -211,18 +212,30 @@ function logistics_ports.new(config, save)
     save()
   end
 
-  --- A node's first paired port.
+  --- The node's least busy paired port (crossings running through it), the first by
+  -- name among equals. A node with several ports carries several crossings at once.
   -- @treturn[1] string handle on the node
   -- @treturn[1] string name on the main cable
   function ports.port_of(node)
-    local found_handle, found_main = nil, nil
+    local found_handle, found_main, found_busy = nil, nil, nil
     for paired, main in pairs(config.ports) do
       local paired_node, handle = paired:match("^(.-)/(.*)$")
-      if paired_node == node and (not found_handle or handle < found_handle) then
-        found_handle, found_main = handle, main
+      if paired_node == node then
+        local busy = ports.in_use[paired] or 0
+        local is_better = not found_handle or busy < found_busy
+          or (busy == found_busy and handle < found_handle)
+        if is_better then
+          found_handle, found_main, found_busy = handle, main, busy
+        end
       end
     end
     return found_handle, found_main
+  end
+
+  local function use(node, handle, change)
+    local name = key(node, handle)
+    local busy = (ports.in_use[name] or 0) + change
+    ports.in_use[name] = busy > 0 and busy or nil
   end
 
   --- "paired" or "pairing" for a port block (shown in the Storage tab).
@@ -251,7 +264,10 @@ function logistics_ports.new(config, save)
     return result, err
   end
 
-  -- The crossing itself (see the module comment).
+  local cross_through
+
+  -- The crossing itself (see the module comment): picks the least busy port on each side
+  -- and keeps them marked busy until it is over, however it ends.
   function ports.cross(from_entry, to_entry, item, count, output)
     local from_handle, from_main = ports.port_of(from_entry.name)
     local to_handle, to_main = ports.port_of(to_entry.name)
@@ -261,6 +277,22 @@ function logistics_ports.new(config, save)
           .. "storage network and the main cable the 'port' role"
       end
     end
+    use(from_entry.name, from_handle, 1)
+    use(to_entry.name, to_handle, 1)
+    local ok, result, err = pcall(cross_through, from_entry, to_entry, item, count, output,
+      { from_handle = from_handle, from_main = from_main, to_handle = to_handle,
+        to_main = to_main })
+    use(from_entry.name, from_handle, -1)
+    use(to_entry.name, to_handle, -1)
+    if not ok then
+      error(result, 0)
+    end
+    return result, err
+  end
+
+  function cross_through(from_entry, to_entry, item, count, output, via)
+    local from_handle, from_main = via.from_handle, via.from_main
+    local to_handle, to_main = via.to_handle, via.to_main
     -- Each crossing holds the ports under its own name until its last step.
     local hold = string.format("x%d-%d", math.random(0, 0x7fffffff), os.epoch("utc"))
     to_entry.proxy.port_hold(nil, hold)

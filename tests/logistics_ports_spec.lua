@@ -209,6 +209,28 @@ return function(t)
     t.ok(not w.node_b.ports_held(), "a hold that never finished runs out")
   end)
 
+  t.it("a node with several ports spreads crossings over the least busy one", function()
+    local w = setup()
+    w.config.ports = { ["a/chest_2"] = "chest_10", ["a/chest_5"] = "chest_13" }
+    t.eq(w.ports.port_of("a"), "chest_2", "idle: the first by name")
+    w.ports.in_use["a/chest_2"] = 1
+    t.eq(w.ports.port_of("a"), "chest_5", "the other one while a crossing uses it")
+    w.ports.in_use["a/chest_5"] = 2
+    t.eq(w.ports.port_of("a"), "chest_2", "the one with fewer crossings")
+  end)
+
+  t.it("a crossing marks its ports busy only while it runs", function()
+    local w = setup()
+    w.report()
+    for _ = 1, 3 do
+      w.report() -- pairing happens over a few rounds
+    end
+    local before = next(w.ports.in_use)
+    t.eq(before, nil, "nothing crossing yet")
+    w.hub.request("iron", 5, nil)
+    t.eq(next(w.ports.in_use), nil, "released after the crossing, however it went")
+  end)
+
   t.it("pairing looks for the marker item itself, not any chest that filled", function()
     local w = setup()
     local proxy = w.node_a.proxy()
