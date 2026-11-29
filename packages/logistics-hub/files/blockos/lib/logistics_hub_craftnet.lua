@@ -710,7 +710,8 @@ function logistics_hub_craftnet.attach(hub, internal)
       local crafting = entry.report.crafting
       if crafting then
         local row = { name = name, online = not internal.is_stale(entry),
-          units = crafting.units or {}, recipes = #(crafting.recipes or {}) }
+          units = crafting.units or {}, recipes = #(crafting.recipes or {}),
+          kind = entry.report.kind, load = crafting.load }
         result.nodes[#result.nodes + 1] = row
         local counted = {}
         for unit, figures in pairs(row.units) do

@@ -33,6 +33,7 @@ logistics_client.REPORT_SCHEMA = {
   poll_seconds = { type = "number", optional = true },
   pos = { type = "table", optional = true },
   crafting = { type = "table", optional = true }, -- { recipes = {item...}, jobs = {...} }
+  kind = { type = "string", optional = true, max = 16 }, -- storage | combined | crafting
 }
 
 --- Build a node's report event, checked against REPORT_SCHEMA before it goes out.

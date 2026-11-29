@@ -449,6 +449,17 @@ credited to the oldest run waiting for it; byproducts just go to storage. A cell
 nothing for twice its usual time is stuck; after three times its runs fail (an alert) and
 the inbox is emptied into storage.
 
+**Storage, crafting, or both.** A node is whatever its chests make it: storage chests make
+a storage node, machines with `logistics-crafter` a crafting node, both a combined node (most
+machine rooms: machines are fed from the node's own stock with one direct push).
+`logistics capabilities` shows each node's kind. A crafting-only node (machines and a port,
+no storage) gets every ingredient through its port and sends results, leftovers and scrap to
+the storage node that already holds the most of them; whatever waits in its port is sent
+again every 30 seconds. Items in machines never count as stock. Crafting makes at most 32
+item moves per round, so a busy machine room never slows a node's sorting; when crafting
+uses most of a node's rounds, `logistics capabilities` suggests moving those machines to a
+crafting-only node.
+
 **The recipe library.** A recipe taught in a cell can be shared: `logistics library add
 minecraft:iron_ingot from smelt-1` (on that node) puts it in the controller's library under
 the cell's kind, and from then on every node with a `@smelt` cell can make iron ingots, no

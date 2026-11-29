@@ -140,6 +140,27 @@ return function(t)
     t.eq(world.store[INGOT], 6, "the output went into storage")
   end)
 
+  t.it("output is counted only once it really left the outbox", function()
+    local world = new_node({ [RAW] = 5 })
+    local cells = new_cells(world)
+    local retrieve = world.node.retrieve
+    local stuck = true
+    world.node.retrieve = function(block)
+      if stuck and block == "out" then
+        return nil, "no controller to send results home to"
+      end
+      return retrieve(block)
+    end
+    local smelting = job(INGOT, 1)
+    cells.tick("smelt", SMELT, { smelting }, RECIPES)
+    world.work()
+    cells.tick("smelt", SMELT, { smelting }, RECIPES)
+    t.eq(smelting.made, 0, "still in the outbox: not counted")
+    stuck = false
+    cells.tick("smelt", SMELT, { smelting }, RECIPES)
+    t.eq(smelting.made, 1, "counted once, when it left")
+  end)
+
   t.it("a kit cell takes one recipe at a time, each run as a whole set", function()
     local world = new_node({ [RAW] = 5, [SAND] = 8, [DYE] = 2 })
     local cells = new_cells(world)
@@ -243,6 +264,7 @@ return function(t)
     t.eq(crafter.history[1].state, "done")
     t.eq(crafter.history[1].made, 3)
     t.eq(crafter.history[1].tag, "5.1")
+    t.ok(crafter.summary().load > 0, "how much of its rounds crafting used")
     t.ok(not crafter.set_cell("bad name", { inbox = "a", outbox = "b" }))
     assert(crafter.set_cell("smelt", nil))
     t.eq(crafter.cells.smelt, nil)

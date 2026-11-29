@@ -28,6 +28,9 @@ local logistics_sources = import("logistics_sources")
 
 local logistics_node = {}
 
+--- Seconds between attempts to send what waits in a crafting-only node's port home.
+logistics_node.FLUSH_SECONDS = 30
+
 --- Moves kept for the next report (the rest are dropped; they are only animations).
 logistics_node.MAX_MOVES = 50
 --- The block list goes out only when it changed, or at least every this many reports
@@ -183,6 +186,7 @@ function logistics_node.new(options)
       end
     end
     log_failures(failures)
+    pcall(node.flush_port)
   end
 
   --- Every block found, with role, label and fill from the last read (no extra calls
@@ -258,6 +262,7 @@ function logistics_node.new(options)
       poll_seconds = config.poll_seconds,
       -- What this node can craft and is crafting (logistics-crafting sets node.crafter).
       crafting = node.crafter and node.crafter.summary() or nil,
+      kind = node.kind(),
     }
     if is_full then
       node.report_bytes = #textutils.serialise(report, { compact = true })
@@ -333,9 +338,69 @@ function logistics_node.new(options)
     return moved
   end
 
-  --- Empty a block into storage.
+  --- Does this node have storage chests (a storage side)?
+  -- @treturn boolean
+  function node.has_storage()
+    for _, inventory in ipairs(node.inventories or {}) do
+      if inventory.role == "storage" then
+        return true
+      end
+    end
+    return false
+  end
+
+  --- What this node is: "storage", "combined" (storage and crafting) or "crafting"
+  -- (machines only). Its chest roles and logistics-crafter decide; nothing is configured.
+  -- @treturn string
+  function node.kind()
+    local has_storage, has_crafter = node.has_storage(), node.crafter ~= nil
+    if has_crafter and not has_storage then
+      return "crafting"
+    end
+    return has_crafter and "combined" or "storage"
+  end
+
+  -- A crafting-only node's results: from its port to a home storage node (the controller
+  -- carries them; node.deposit is set by the node service).
+  local function send_home(items)
+    if not node.deposit then
+      return nil, "no controller to send results home to"
+    end
+    return node.deposit(items)
+  end
+
+  --- Empty a block: into storage, or (a crafting-only node) through the port to a home
+  -- storage node. Returns how many left the block, also when the trip home must be
+  -- tried again (they wait in the port, see node.flush_port).
   function node.retrieve(handle)
-    return logistics_sorting.empty_block(node.inventories, handle, record_move)
+    if node.has_storage() then
+      return node.lock.exclusive(logistics_sorting.empty_block, node.inventories, handle,
+        record_move)
+    end
+    local result, err = node.lock.exclusive(logistics_sorting.block_to_port, node.inventories,
+      handle, nil, record_move)
+    if not result then
+      return nil, err
+    end
+    if result.moved > 0 then
+      send_home(result.items) -- outside the lock: the controller carries it, nothing here
+    end
+    return result.moved
+  end
+
+  --- A crafting-only node: whatever waits in its port (a trip home that failed, a supply
+  -- its machine did not take) goes home. Not while a crossing holds the port.
+  function node.flush_port()
+    local now = logistics_node.env.clock()
+    local is_due = not node.flushed_at or now - node.flushed_at >= logistics_node.FLUSH_SECONDS
+    if node.has_storage() or node.ports_held() or not is_due then
+      return
+    end
+    local items = logistics_sorting.port_contents(node.inventories)
+    if next(items) ~= nil then
+      node.flushed_at = now
+      send_home(items)
+    end
   end
 
   --- Stored count of an item (from the last round, lowered by what left since).
@@ -590,8 +655,9 @@ function logistics_node.new(options)
   -- Moves take turns (sorting, requests, crossings, crafting supplies): each works on the
   -- chests as they are, not half-way through another's moves. Reading stays outside.
   node.lock = import("lock").new()
+  -- (retrieve takes the lock itself: a crafting-only node sends results home outside it)
   for _, name in ipairs({ "request", "to_port", "from_port", "push_marker", "supply",
-    "retrieve", "recycle" }) do
+    "recycle" }) do
     local move = node[name]
     node[name] = function(...)
       return node.lock.exclusive(move, ...)

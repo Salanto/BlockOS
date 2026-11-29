@@ -294,6 +294,66 @@ function logistics_sorting.from_port(inventories, port_handle, item, count, outp
   return { moved = moved, output = output.handle, left = left }
 end
 
+--- Move everything in a block (a machine's outbox) into a port: how a crafting-only node,
+-- which has no storage of its own, sends results home.
+-- @tparam table inventories
+-- @tparam string handle The block.
+-- @tparam[opt] string port_handle A port (default: the first).
+-- @tparam[opt] function on_move
+-- @treturn[1] table { moved, items = { [item] = count }, port }
+-- @treturn[2] nil
+-- @treturn[2] string error message
+function logistics_sorting.block_to_port(inventories, handle, port_handle, on_move)
+  local block = nil
+  for _, inventory in ipairs(inventories) do
+    if inventory.handle == handle and can_move(inventory.source) then
+      block = inventory
+    end
+  end
+  if not block then
+    return nil, "no block called " .. tostring(handle)
+  end
+  local port = find_block(inventories, "port", port_handle)
+  if not port then
+    return nil, "no port: a crafting-only node sends its results home through one"
+  end
+  local ok, slots = pcall(block.source.list, block.handle)
+  if not ok then
+    return nil, tostring(slots)
+  end
+  local items, moved = {}, 0
+  for slot, stack in pairs(slots) do
+    local pushed, count = pcall(block.source.push, block.handle, port.handle, slot)
+    if pushed and (count or 0) > 0 then
+      local key = logistics.item_key(stack)
+      items[key] = (items[key] or 0) + count
+      moved = moved + count
+      if on_move then
+        on_move(block.handle, port.handle, key, count)
+      end
+    end
+  end
+  return { moved = moved, items = items, port = port.handle }
+end
+
+--- What a port holds now: [item] = count.
+-- @tparam table inventories
+-- @tparam[opt] string port_handle
+-- @treturn table
+function logistics_sorting.port_contents(inventories, port_handle)
+  local port = find_block(inventories, "port", port_handle)
+  local items = {}
+  if not port then
+    return items
+  end
+  local ok, slots = pcall(port.source.list, port.handle)
+  for _, stack in pairs(ok and slots or {}) do
+    local key = logistics.item_key(stack)
+    items[key] = (items[key] or 0) + stack.count
+  end
+  return items
+end
+
 --- Put one item from storage into a port, so the controller can tell which block on
 -- the main cable it is (the one that changed). It is sorted back later.
 -- @treturn[1] table { item }

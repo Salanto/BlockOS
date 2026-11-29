@@ -391,6 +391,36 @@ return function(t)
     t.eq(others, 0)
   end)
 
+  t.it("a crafting-only node's results go to the storage node with the most of them",
+    function()
+      local import = t.fresh_import()
+      import("roles").env.is_joined = function() return false end
+      import("logistics_alarms").env.broadcast = function() end
+      local carried = {}
+      local hub = import("logistics_hub").new({ config = {}, save = function() return true end,
+        transfer = function(from, to, item, count, output, opts)
+          carried[#carried + 1] = { from = from.name, to = to.name, item = item, count = count,
+            output = output, deposit = opts and opts.deposit }
+          return { moved = count }
+        end })
+      local function report(name, kind, iron)
+        hub.update(name, { totals = { ["minecraft:iron_ingot"] = { count = iron,
+          label = "Iron" } }, blocks = {}, poll_seconds = 1000, kind = kind }, {})
+      end
+      report("smeltery", "crafting", 0)
+      report("store-a", "storage", 5)
+      report("store-b", "storage", 50)
+      report("workshop", "combined", 0)
+      t.eq(hub.home_for("smeltery", "minecraft:iron_ingot"), "store-b")
+      local result = assert(hub.deposit("smeltery", { ["minecraft:iron_ingot"] = 8 }))
+      t.eq(result.moved, 8)
+      t.eq(carried[1].to, "store-b")
+      t.eq(carried[1].deposit, true, "a crossing that starts and ends in the ports")
+      t.eq(carried[1].output, nil)
+      t.eq(hub.home_for("store-b", "minecraft:gold_ingot"), "store-a",
+        "nobody has it: the first storage node by name (never a crafting-only one)")
+    end)
+
   t.it("claims: player orders before refills; private nodes only serve their own", function()
     local hub, world = crafting_hub({ claims = true,
       config = { watches = { [BRASS] = { label = "Brass", limit = 10, refill_to = 20,

@@ -34,6 +34,11 @@ logistics_crafter.INGREDIENT_WAIT = 120
 logistics_crafter.MAX_RUNS = 64
 logistics_crafter.MAX_JOBS = 8
 logistics_crafter.HISTORY = 5
+--- Peripheral calls (moves, looks into machines) one round may make: crafting slows only
+-- itself, never the node's sorting. More work waits for the next round.
+logistics_crafter.MAX_CALLS = 32
+--- Seconds between tries to bring a missing ingredient from other nodes.
+logistics_crafter.FETCH_RETRY_SECONDS = 10
 --- Seconds between asks for work when there was nothing (the hub may say otherwise).
 logistics_crafter.CLAIM_SECONDS = 5
 --- Most runs of one recipe offered in one claim.
@@ -67,7 +72,18 @@ end
 --   log      optional { info, warn }
 -- @treturn table crafter
 function logistics_crafter.new(options)
-  local node = options.node
+  -- The node, with the moves this crafter makes counted against its round's budget.
+  local real_node = options.node
+  local budget = math.huge
+  local node = setmetatable({}, { __index = real_node })
+  for _, name in ipairs({ "supply", "contents", "retrieve", "recycle" }) do
+    if real_node[name] then
+      node[name] = function(...)
+        budget = budget - 1
+        return real_node[name](...)
+      end
+    end
+  end
   local recipes = options.recipes
   local groups = options.groups or {}
   local cell_defs = options.cells or {}
@@ -279,7 +295,8 @@ function logistics_crafter.new(options)
     -- units: its machines and how busy they are (the capability map).
     -- kinds: the cell kind of each cell recipe (for path orders and the capability map).
     return { recipes = list, needs = needs, makes = makes, kinds = kinds, jobs = jobs,
-      claims = true, units = crafter.units() }
+      claims = true, units = crafter.units(),
+      load = math.floor((crafter.load or 0) * 100 + 0.5) / 100 }
   end
 
   ---------------------------------------------------------------------------
@@ -522,13 +539,13 @@ function logistics_crafter.new(options)
   end
 
   local function restart_step(run)
-    run.step, run.supplied, run.fetched, run.produced = 1, 0, nil, 0
+    run.step, run.supplied, run.fetched_at, run.produced = 1, 0, nil, 0
     run.step_started = clock()
   end
 
   local function next_step(job, recipe, run)
     run.step = run.step + 1
-    run.supplied, run.fetched = 0, nil
+    run.supplied, run.fetched_at = 0, nil
     run.step_started = clock()
     job.note = nil
     if run.step <= #recipe.steps then
@@ -612,9 +629,11 @@ function logistics_crafter.new(options)
       run.supplied = run.supplied + (result and result.moved or 0)
       missing = step.count - run.supplied
     end
-    if missing > 0 and not run.fetched and options.fetch then
+    local fetch_due = not run.fetched_at
+      or clock() - run.fetched_at >= logistics_crafter.FETCH_RETRY_SECONDS
+    if missing > 0 and fetch_due and options.fetch then
       -- Once per step: the controller brings it from other nodes into the machine.
-      run.fetched = true
+      run.fetched_at = clock()
       local result = options.fetch(step.item, missing, machine, job.tag)
       run.supplied = run.supplied + (result and result.moved or 0)
       missing = step.count - run.supplied
@@ -644,7 +663,10 @@ function logistics_crafter.new(options)
   local function run_retrieve(job, recipe, run, step)
     local block = resolve(run, step.from)
     local before = logistics.count_of(node.contents(block) or {}, recipe.item)
-    node.retrieve(block)
+    if node.retrieve(block) == nil then
+      job.note = "the results cannot leave " .. tostring(block) .. " yet"
+      return -- counted once they really leave
+    end
     run.produced = run.produced + before
     local is_last = run.step == #recipe.steps
     if is_last and run.produced == 0 then
@@ -711,16 +733,34 @@ function logistics_crafter.new(options)
       end
       return
     end
+    budget = logistics_crafter.MAX_CALLS
     local jobs = table.move(crafter.jobs, 1, #crafter.jobs, 1, {}) -- jobs may end meanwhile
     for _, job in ipairs(jobs) do
       local recipe = recipes[job.item]
-      if index_of(job) and not (recipe and recipe.cell) then
+      if budget > 0 and index_of(job) and not (recipe and recipe.cell) then
         tick_job(job)
       end
     end
-    for name, def in pairs(cell_defs) do
-      crafter.cell_runner.tick(name, def, cell_jobs(name), recipes)
+    local names = {}
+    for name in pairs(cell_defs) do
+      names[#names + 1] = name
     end
+    table.sort(names)
+    -- Start with a different cell each round, so a busy one never starves the rest.
+    local first = (crafter.rounds or 0) % math.max(1, #names)
+    crafter.rounds = (crafter.rounds or 0) + 1
+    for index = 1, #names do
+      local name = names[(first + index - 1) % #names + 1]
+      if budget > 0 then
+        crafter.cell_runner.tick(name, cell_defs[name], cell_jobs(name), recipes)
+      end
+    end
+    -- How much of its round crafting used (0..1), smoothed: a node that is always near 1
+    -- would do better with its busy machines on a crafting-only node.
+    local used = math.min(1, (logistics_crafter.MAX_CALLS - math.max(0, budget))
+      / logistics_crafter.MAX_CALLS)
+    crafter.load = (crafter.load or 0) * 0.8 + used * 0.2
+    budget = math.huge
     -- A cell recipe whose cell was removed cannot run.
     for _, job in ipairs(jobs) do
       local recipe = recipes[job.item]

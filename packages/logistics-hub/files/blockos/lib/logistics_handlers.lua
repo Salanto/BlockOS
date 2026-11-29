@@ -81,6 +81,8 @@ local ARGS = {
     tag = { type = "string", optional = true, max = 16 }, -- the batch it is for
   },
   node = { node = { type = "string", max = 32 } },
+  -- A crafting-only node sends what waits in its port home.
+  deposit = { node = { type = "string", max = 32 }, items = "table" },
 }
 
 -- The domain package is optional: without it everything is open (standalone).
@@ -510,6 +512,21 @@ function logistics_handlers.new(hub)
       args.tag)
   end)
 
+  -- From a crafting-only node: a joined computer in a domain, anyone without one.
+  handlers.deposit = with_args(ARGS.deposit, function(ctx, args)
+    local ok, err = rpc.require_computer_if_joined(ctx)
+    if not ok then
+      return nil, err
+    end
+    local items = {}
+    for item, count in pairs(args.items) do
+      if type(item) == "string" and type(count) == "number" and count >= 1 then
+        items[item] = math.floor(count)
+      end
+    end
+    return hub.deposit(args.node, items)
+  end)
+
   --- Output chests with a position, nearest first when `near` is given.
   handlers.depots = with_args(ARGS.depots, user_op(function(_, args, visible)
     local near = args.near and logistics.clean_pos(args.near)
@@ -585,7 +602,7 @@ function logistics_handlers.new(hub)
   end))
 
   -- Moving items and starting crafts must never happen twice for one request.
-  for _, op in ipairs({ "request", "craft", "order", "supply" }) do
+  for _, op in ipairs({ "request", "craft", "order", "supply", "deposit" }) do
     rpc.once(handlers[op])
   end
   return handlers, require_admin

@@ -331,6 +331,66 @@ function logistics_hub_routing.attach(hub, internal)
   -- crafter when its own storage lacks it). Needs ports.
   -- @tparam[opt] function visible Which nodes may give (not other players' private
   --   nodes).
+  -- A node that can take items into storage (not a crafting-only node).
+  local function stores(name)
+    local entry = hub.nodes[name]
+    return entry ~= nil and entry.report.kind ~= "crafting" and not is_stale(entry)
+  end
+
+  --- Where a crafting-only node's results go: the storage node that already holds the
+  -- most of the item, else the first by name.
+  -- @tparam string from The crafting node.
+  -- @tparam string item
+  -- @treturn string|nil
+  function hub.home_for(from, item)
+    local best, best_count = nil, -1
+    for _, name in ipairs(live_names()) do
+      if name ~= from and stores(name) then
+        local count = stored_on(name, item)
+        if count > best_count then
+          best, best_count = name, count
+        end
+      end
+    end
+    return best
+  end
+
+  --- A crafting-only node sends what waits in its port home (results, leftovers, scrap).
+  -- @tparam string node
+  -- @tparam table items [item] = count
+  -- @treturn[1] table { moved, homes = { [item] = node } }
+  -- @treturn[2] nil
+  -- @treturn[2] string error message
+  function hub.deposit(node, items)
+    local entry = hub.nodes[node]
+    if not entry then
+      return nil, "no node called " .. tostring(node)
+    end
+    if not options.transfer then
+      return nil, "items cannot cross between nodes here"
+    end
+    local moved, homes, last_error = 0, {}, nil
+    for item, count in pairs(items) do
+      local home = hub.home_for(node, item)
+      if not home then
+        last_error = "no storage node to send " .. item .. " to"
+      else
+        local result, err = options.transfer(entry, hub.nodes[home], item, count, nil,
+          { deposit = true })
+        if result then
+          record_crossing(node, home, item, result.moved or 0)
+          moved, homes[item] = moved + (result.moved or 0), home
+        else
+          last_error = err
+        end
+      end
+    end
+    if moved == 0 and last_error then
+      return nil, last_error
+    end
+    return { moved = moved, homes = homes }
+  end
+
   function hub.supply(node, item, count, target, visible, tag)
     -- A batch may use free stock and what was reserved for it, nothing reserved for
     -- another batch.

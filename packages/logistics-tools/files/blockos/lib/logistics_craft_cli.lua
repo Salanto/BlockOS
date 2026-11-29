@@ -170,9 +170,14 @@ function logistics_craft_cli.capabilities(connect)
       units[#units + 1] = string.format("%s %d/%d", unit, figures.busy or 0, figures.slots or 0)
     end
     table.sort(units)
-    local head = string.format("%s: %d recipe(s)%s", row.name, row.recipes or 0,
-      row.online and "" or " (offline)")
+    local load = row.load and string.format(", crafting uses %d%% of its rounds",
+      math.floor(row.load * 100 + 0.5)) or ""
+    local head = string.format("%s (%s): %d recipe(s)%s%s", row.name, row.kind or "node",
+      row.recipes or 0, load, row.online and "" or " (offline)")
     ui.print(head, row.online and "text" or "warn")
+    if (row.load or 0) > 0.8 then
+      ui.print("  busy: its machines would do better on a crafting-only node", "warn")
+    end
     ui.print("  " .. (#units > 0 and table.concat(units, ", ") or "no machine units"), "dim")
   end
   ui.title("What the network can make")

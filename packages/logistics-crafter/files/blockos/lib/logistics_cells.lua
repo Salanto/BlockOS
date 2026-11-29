@@ -30,6 +30,8 @@ logistics_cells.MAX_SLOTS = 64
 logistics_cells.STALLS = 3
 --- Seconds a run may take before anything is learned (a recipe may say otherwise).
 logistics_cells.DEFAULT_TIMEOUT = 60
+--- Seconds between tries to bring a missing ingredient from other nodes.
+logistics_cells.FETCH_RETRY_SECONDS = 10
 --- Seconds a run waits for ingredients the node cannot get before its job gives up.
 logistics_cells.INGREDIENT_WAIT = 120
 --- The 16 colours, for recipe families ("red_dye" -> "red_concrete" for every colour).
@@ -159,7 +161,7 @@ function logistics_cells.new(options)
   local function state_of(name)
     local state = cells.state[name]
     if not state then
-      state = { inside = {}, slots = 1, stalls = 0, pending = {} }
+      state = { inside = {}, slots = 1, stalls = 0, pending = {}, fetched_at = {} }
       cells.state[name] = state
     end
     return state
@@ -266,7 +268,10 @@ function logistics_cells.new(options)
         pending[input] = (pending[input] or 0) + (result and result.moved or 0)
         missing = recipe.inputs[input] - pending[input]
       end
-      if missing > 0 and options.fetch then
+      local last = state.fetched_at[job]
+      local fetch_due = not last or clock() - last >= logistics_cells.FETCH_RETRY_SECONDS
+      if missing > 0 and options.fetch and fetch_due then
+        state.fetched_at[job] = clock()
         local result = options.fetch(input, missing, def.inbox, job.tag)
         pending[input] = (pending[input] or 0) + (result and result.moved or 0)
         missing = recipe.inputs[input] - pending[input]
@@ -316,8 +321,7 @@ function logistics_cells.new(options)
       state.on = wants
     end
     local out = node.contents(def.outbox) or {}
-    if next(out) then
-      node.retrieve(def.outbox)
+    if next(out) and node.retrieve(def.outbox) ~= nil then
       for item, count in pairs(out) do
         for _, job in ipairs(jobs) do
           if count > 0 and logistics.item_matches(item, job.item) and job.made < job.count then
@@ -362,10 +366,9 @@ function logistics_cells.new(options)
         table.remove(state.inside, index)
       end
     end
-    -- 1. Collect.
+    -- 1. Collect: counted only once it really left the outbox.
     local out = node.contents(def.outbox) or {}
-    if next(out) then
-      node.retrieve(def.outbox)
+    if next(out) and node.retrieve(def.outbox) ~= nil then
       for item, count in pairs(out) do
         credit(state, item, count, now, def)
       end

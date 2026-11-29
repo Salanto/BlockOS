@@ -231,6 +231,55 @@ return function(t)
     t.eq(next(w.ports.in_use), nil, "released after the crossing, however it went")
   end)
 
+  t.it("a node is storage, combined or crafting by its chests and crafter", function()
+    local w = setup()
+    t.eq(w.node_a.kind(), "storage")
+    w.node_a.crafter = {}
+    t.eq(w.node_a.kind(), "combined")
+    local _, api_for = new_world()
+    local machines_only = new_node(api_for("a"), { chest_1 = "machine", chest_2 = "port" },
+      function() return 0 end)
+    machines_only.round()
+    machines_only.crafter = {}
+    t.eq(machines_only.kind(), "crafting")
+    t.eq(machines_only.report().kind, "crafting", "nodes say what they are")
+  end)
+
+  t.it("a crafting-only node sends results home through its port", function()
+    local chests, api_for = new_world()
+    local now = 0
+    local node = new_node(api_for("a"), { chest_1 = "machine", chest_2 = "port" },
+      function() return now end)
+    node.round()
+    local sent = {}
+    node.deposit = function(items)
+      sent[#sent + 1] = items
+      return { moved = 0 }
+    end
+    local moved = assert(node.retrieve("chest_1"))
+    t.eq(moved, 50, "the machine block emptied into the port")
+    t.eq(count(chests.a_port, "iron"), 50)
+    t.eq(sent[1].iron, 50, "and the controller was asked to carry them home")
+    node.flush_port()
+    t.eq(#sent, 2, "what still waits in the port is sent again")
+    node.flush_port()
+    t.eq(#sent, 2, "but not every round")
+  end)
+
+  t.it("a deposit crossing starts in one port and ends in the other", function()
+    local w = setup()
+    w.ports.pair("a", "chest_2", w.node_a.proxy())
+    w.ports.pair("b", "chest_2", w.node_b.proxy())
+    w.report()
+    w.chests.a_port[9] = { name = "iron", count = 5 }
+    local result = assert(w.ports.transfer(w.hub.nodes.a, w.hub.nodes.b, "iron", 5, nil,
+      { deposit = true }))
+    t.eq(result.moved, 5)
+    t.eq(count(w.chests.a_port, "iron"), 0)
+    t.eq(count(w.chests.b_port, "iron"), 5, "left in b's port for its next round to sort")
+    t.eq(count(w.chests.b_out, "iron"), 0)
+  end)
+
   t.it("pairing looks for the marker item itself, not any chest that filled", function()
     local w = setup()
     local proxy = w.node_a.proxy()

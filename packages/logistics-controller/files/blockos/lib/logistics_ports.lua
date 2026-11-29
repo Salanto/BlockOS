@@ -252,9 +252,12 @@ function logistics_ports.new(config, save)
   -- @treturn[1] table { moved, output }
   -- @treturn[2] nil
   -- @treturn[2] string error message
-  function ports.transfer(from_entry, to_entry, item, count, output)
+  -- @tparam[opt] table opts { deposit = true }: the items already wait in the sender's
+  --   port (a crafting-only node sending results home) and are left in the receiver's port,
+  --   where its next round sorts them into storage
+  function ports.transfer(from_entry, to_entry, item, count, output, opts)
     local ok, result, err = pcall(ports.lock.shared, ports.cross, logistics_ports.PAIRING_WAIT,
-      from_entry, to_entry, item, count, output)
+      from_entry, to_entry, item, count, output, opts)
     if not ok then
       return nil, tostring(result)
     end
@@ -268,7 +271,7 @@ function logistics_ports.new(config, save)
 
   -- The crossing itself (see the module comment): picks the least busy port on each side
   -- and keeps them marked busy until it is over, however it ends.
-  function ports.cross(from_entry, to_entry, item, count, output)
+  function ports.cross(from_entry, to_entry, item, count, output, opts)
     local from_handle, from_main = ports.port_of(from_entry.name)
     local to_handle, to_main = ports.port_of(to_entry.name)
     for name, handle in pairs({ [from_entry.name] = from_handle, [to_entry.name] = to_handle }) do
@@ -281,7 +284,7 @@ function logistics_ports.new(config, save)
     use(to_entry.name, to_handle, 1)
     local ok, result, err = pcall(cross_through, from_entry, to_entry, item, count, output,
       { from_handle = from_handle, from_main = from_main, to_handle = to_handle,
-        to_main = to_main })
+        to_main = to_main }, opts or {})
     use(from_entry.name, from_handle, -1)
     use(to_entry.name, to_handle, -1)
     if not ok then
@@ -290,9 +293,16 @@ function logistics_ports.new(config, save)
     return result, err
   end
 
-  function cross_through(from_entry, to_entry, item, count, output, via)
+  function cross_through(from_entry, to_entry, item, count, output, via, opts)
     local from_handle, from_main = via.from_handle, via.from_main
     local to_handle, to_main = via.to_handle, via.to_main
+    if opts.deposit then
+      local carried = carry(from_main, to_main, item, count)
+      if carried == 0 then
+        return nil, "the port of " .. to_entry.name .. " is full"
+      end
+      return { moved = carried }
+    end
     -- Each crossing holds the ports under its own name until its last step.
     local hold = string.format("x%d-%d", math.random(0, 0x7fffffff), os.epoch("utc"))
     to_entry.proxy.port_hold(nil, hold)
