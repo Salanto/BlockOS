@@ -562,12 +562,20 @@ function logistics_node.new(options)
     return node.levels_exporter()
   end
 
-  --- Start crafting (the controller asks when a watched item is low).
-  function node.craft(item, count)
+  --- Start crafting (the controller's CraftNet asks, tagging the job with its order).
+  function node.craft(item, count, tag)
     if not node.crafter then
       return nil, "this node does not craft (install logistics-crafting)"
     end
-    return node.crafter.start(item, count)
+    return node.crafter.start(item, count, tag)
+  end
+
+  --- Stop a crafting job (a cancelled order).
+  function node.craft_cancel(item, tag)
+    if not node.crafter then
+      return nil, "this node does not craft"
+    end
+    return node.crafter.cancel(item, tag)
   end
 
   --- Handlers for the controller (protocol "blockos.logistics.node"), built from

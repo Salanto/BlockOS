@@ -95,14 +95,102 @@ local function overview(connection)
   end
 end
 
+-- What became of a new order, in one line.
+local function describe_placed(result, item, count)
+  local where = result.node and (" on " .. result.node) or ""
+  local text = string.format("Order #%d: %d %s%s.", result.order or 0, result.count or count,
+    tostring(result.label or item), where)
+  if result.reason then
+    text = text .. " " .. result.reason .. "."
+  end
+  return text
+end
+
 local function start(connection, item, count_text)
   local count = tonumber(count_text) or 1
   local result, err = connection.call("craft", { item = item, count = count })
   if not result then
     return fail(err)
   end
-  ui.print(string.format("Crafting %d %s on %s.", result.count or count,
-    tostring(result.label or item), tostring(result.node)), "ok")
+  ui.print(describe_placed(result, item, count), "ok")
+end
+
+------------------------------------------------------------------------------
+-- Orders (CraftNet)
+------------------------------------------------------------------------------
+
+local ORDER_ROLES = { held = "error", blocked = "warn", done = "dim", cancelled = "dim" }
+
+local function list_orders(connection)
+  local rows, err = connection.call("orders")
+  if not rows then
+    return fail(err)
+  end
+  ui.title("Orders (" .. connection.describe .. ")")
+  if #rows == 0 then
+    ui.print("No orders. Place one with 'logistics order <item> [count] [output]'.", "dim")
+    return
+  end
+  for _, row in ipairs(rows) do
+    local what = row.refill and ("refill to " .. row.count)
+      or string.format("%d/%d", row.made or 0, row.count or 0)
+    local text = string.format("#%-4d %-20s %-12s %s", row.id, ui.fit(row.label or row.item, 20),
+      what, row.state)
+    if row.node then
+      text = text .. " @" .. row.node
+    end
+    ui.print(text, ORDER_ROLES[row.state] or "text")
+    if row.reason then
+      ui.print("      " .. row.reason, "dim")
+    end
+  end
+end
+
+local function order_usage()
+  print("Usage: logistics orders")
+  print("       logistics order <item> [count] [output chest]")
+  print("       logistics order cancel <id> | resume <id>")
+end
+
+--- Run `logistics order ...` / `logistics orders`.
+-- @tparam {string...} words The command's words (words[1] is "order" or "orders").
+-- @tparam function connect function() -> connection | nil (prints its own error)
+function logistics_craft_cli.orders(words, connect)
+  local action = words[2]
+  if words[1] == "order" and (action == nil or action == "help") then
+    return order_usage()
+  end
+  local connection = connect()
+  if not connection then
+    return
+  end
+  if words[1] == "orders" or action == "list" then
+    return list_orders(connection)
+  end
+  if action == "cancel" or action == "resume" then
+    local id = tonumber((tostring(words[3] or "")):gsub("^#", ""), 10)
+    if not id then
+      return order_usage()
+    end
+    local result, err = connection.call("order_" .. action, { id = id })
+    if not result then
+      return fail(err)
+    end
+    if action == "cancel" then
+      ui.print(string.format("Order #%d cancelled; %d running job(s) stopped.", id,
+        result.stopped or 0), "ok")
+    else
+      ui.print(string.format("Order #%d resumed.", id), "ok")
+    end
+    return
+  end
+  local count = tonumber(words[3]) or 1
+  local result, err = connection.call("order", { item = action, count = count,
+    output = words[4] })
+  if not result then
+    return fail(err)
+  end
+  ui.print(describe_placed(result, action, count), "ok")
 end
 
 ------------------------------------------------------------------------------

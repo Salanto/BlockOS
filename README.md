@@ -387,7 +387,17 @@ that node crafts it up to the refill target. Ingredients come from the node's ow
 first; missing ones are brought from other nodes through the ports, straight into the machine.
 The crafter talks to its node on the same computer, so watching the machines adds no network
 traffic. `logistics craft` (or the Crafting tab) shows what can be crafted and the jobs;
-`logistics craft brass 16` starts one by hand.
+`logistics craft brass 16` orders some by hand.
+
+**Orders (CraftNet).** Every craft is an order, kept on the controller in
+`/etc/blockos/craftnet-book`, so a restart loses none. `logistics order brass 16 depot`
+orders 16 brass and delivers them to the chest `depot` once made; `logistics orders` lists
+orders and refills with how far they are and why one waits ("waiting for ingredients", "no
+node has a recipe"). Refills of watched items are one entry per item that follows the real
+level, so taking items by hand never makes them stack up. A job that fails three times in a
+row is **held** (one alert, nothing more is tried) until `logistics order resume <id>`;
+`logistics order cancel <id>` stops an order and empties its machines into storage. Programs
+place orders like players do (the `order` operation).
 
 `logistics map` (or `m` in the Storage tab) shows a node as a map: inputs and outputs on the
 left, storage on the right with fill bars, and items flying along the lines as they are sorted

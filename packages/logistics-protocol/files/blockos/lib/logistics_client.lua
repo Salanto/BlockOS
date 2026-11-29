@@ -53,6 +53,7 @@ local BLOCK = { type = "string", max = 64 }
 local COUNT = { type = "number", min = 1 }
 local HOLD = { type = "string", optional = true, max = 40 }
 local SEARCH = { type = "string", optional = true, max = 40 }
+local TAG = { type = "string", optional = true, max = 16 }
 
 --- The operations a controller (or a hub on the node's computer) calls on a node
 -- (protocol NODE_PROTOCOL), declared once: the node's handlers and the controller's
@@ -82,7 +83,10 @@ logistics_client.NODE_OPS = {
     timeout = 12, schema = { port = BLOCK, item = ITEM, count = COUNT,
       output = { type = "string", optional = true, max = 64 }, hold = HOLD } },
   push_marker = { args = { "port" }, once = true, schema = { port = BLOCK } },
-  craft = { args = { "item", "count" }, once = true, schema = { item = ITEM, count = COUNT } },
+  -- `tag`: CraftNet's job tag "<demand>.<attempt>" (craftnet_book), reported back.
+  craft = { args = { "item", "count", "tag" }, once = true, schema = { item = ITEM,
+    count = COUNT, tag = TAG } },
+  craft_cancel = { args = { "item", "tag" }, schema = { item = ITEM, tag = TAG } },
   export_levels = { args = {}, once = true, schema = {} },
 }
 

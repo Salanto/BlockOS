@@ -55,6 +55,13 @@ local ARGS = {
   },
   depots = { near = { type = "table", optional = true } },
   craft = { item = ITEM, count = { type = "number", min = 1 } },
+  -- CraftNet orders: `output` like request's (delivered there once made).
+  order = {
+    item = ITEM,
+    count = { type = "number", min = 1 },
+    output = { type = "string", optional = true, max = 96 },
+  },
+  order_id = { id = { type = "number", min = 1 } },
   -- A node's crafter asks for an ingredient it lacks, to go into one of its machines.
   supply = {
     node = { type = "string", max = 32 },
@@ -353,8 +360,8 @@ function logistics_handlers.new(hub)
     return rows
   end)
 
-  handlers.craft = with_args(ARGS.craft, user_op(function(_, args, visible)
-    -- Craftable items may have none in storage yet: look among the recipes too.
+  -- Craftable items may have none in storage yet: look among the recipes too.
+  local function find_craftable(query, visible)
     local names = {}
     for item, found in pairs(hub.totals(visible)) do
       names[item] = { label = found.label }
@@ -362,16 +369,51 @@ function logistics_handlers.new(hub)
     for item in pairs(hub.craftable(visible)) do
       names[item] = names[item] or { label = item }
     end
-    local item, err = logistics.find_item(names, args.item)
+    local item, err = logistics.find_item(names, query)
     if not item then
       return nil, err
     end
-    local result, craft_error = hub.craft(item, math.floor(args.count), visible)
-    if not result then
-      return nil, craft_error
+    return item, names[item].label
+  end
+
+  -- Place a CraftNet order (craft is an order without an output).
+  local function place_order(ctx, args, visible)
+    local item, label_or_error = find_craftable(args.item, visible)
+    if not item then
+      return nil, label_or_error
     end
-    result.label = names[item].label
+    local output = nil
+    if args.output then
+      local output_error
+      output, output_error = logistics.find_block(hub.list_storages(visible), args.output)
+      if not output then
+        return nil, output_error
+      end
+    end
+    local by = ctx.sender and ("#" .. tostring(ctx.sender)) or nil
+    local result, order_error = hub.order(item, math.floor(args.count), output, by, visible,
+      label_or_error)
+    if not result then
+      return nil, order_error
+    end
+    result.label = label_or_error
     return result
+  end
+
+  handlers.craft = with_args(ARGS.craft, user_op(place_order))
+  handlers.order = with_args(ARGS.order, user_op(place_order))
+
+  --- Orders and refills, newest first.
+  handlers.orders = user_op(function()
+    return hub.orders()
+  end)
+
+  handlers.order_cancel = with_args(ARGS.order_id, user_op(function(_, args)
+    return hub.order_cancel(math.floor(args.id))
+  end))
+
+  handlers.order_resume = with_args(ARGS.order_id, user_op(function(_, args)
+    return hub.order_resume(math.floor(args.id))
   end))
 
   -- From a node's crafter: a joined computer in a domain, anyone without one.
@@ -467,7 +509,7 @@ function logistics_handlers.new(hub)
   end))
 
   -- Moving items and starting crafts must never happen twice for one request.
-  for _, op in ipairs({ "request", "craft", "supply" }) do
+  for _, op in ipairs({ "request", "craft", "order", "supply" }) do
     rpc.once(handlers[op])
   end
   return handlers, require_admin

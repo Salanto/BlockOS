@@ -104,6 +104,9 @@ end
 --   port_status  optional function(node, handle) -> "paired" | "pairing", for ports
 --   defer     optional function(job): run slow work (asking a node to craft) later,
 --             outside the caller (the controller's work loop); default: right away
+--   book      optional { state, save = function(state) -> true | nil, err }: CraftNet's
+--             saved orders (craftnet_book) and how to save them; without it orders
+--             live in memory only
 -- @treturn table hub
 function logistics_hub.new(options)
   local config = logistics.normalise(options.config)
@@ -120,7 +123,6 @@ function logistics_hub.new(options)
     -- Changes whenever the hub starts, so maps notice that seqs began again.
     move_log = os.epoch("utc"),
     applied_outputs = {},
-    craft_asked = {}, -- [item] = clock of the last craft asked for a low item
     subscribers = {}, -- [computer id] = { until_clock, visible? }: pushed new moves
   }
 
@@ -467,6 +469,7 @@ function logistics_hub.new(options)
   }
   import("logistics_hub_levels").attach(hub, internal)
   import("logistics_hub_routing").attach(hub, internal)
+  import("logistics_hub_craftnet").attach(hub, internal)
 
   return hub
 end

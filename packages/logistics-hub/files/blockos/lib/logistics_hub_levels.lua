@@ -85,86 +85,6 @@ function logistics_hub_levels.attach(hub, internal)
     return rows
   end
 
-  local function has_open_job(name, item)
-    local crafting = hub.nodes[name].report.crafting
-    for _, job in ipairs(crafting and crafting.jobs or {}) do
-      local is_open = job.state == "queued" or job.state == "running" or job.state == "waiting"
-      if job.item == item and is_open then
-        return true
-      end
-    end
-    return false
-  end
-
-  --- Ask the node with the recipe to craft an item.
-  function hub.craft(item, count, visible)
-    local name = hub.crafter_for(item, visible)
-    if not name then
-      return nil, "no node has a recipe for " .. item
-    end
-    local proxy = hub.nodes[name].proxy
-    if not proxy.craft then
-      return nil, "node " .. name .. " cannot be asked to craft"
-    end
-    local result, err = proxy.craft(item, count)
-    if not result then
-      return nil, err
-    end
-    result.node = name
-    return result
-  end
-
-  -- Did the node's last job for this item fail? (Then wait longer before asking.)
-  local function failed_last(name, item)
-    local crafting = hub.nodes[name].report.crafting
-    for _, job in ipairs(crafting and crafting.jobs or {}) do
-      if job.item == item then
-        return job.state == "failed"
-      end
-    end
-    return false
-  end
-
-  -- Are the ingredients of one run in storage somewhere? (Nodes report what each
-  -- recipe needs.)
-  local function has_ingredients(name, item)
-    local crafting = hub.nodes[name].report.crafting
-    local needs = crafting and crafting.needs and crafting.needs[item]
-    local totals = hub.totals()
-    for ingredient, count in pairs(needs or {}) do
-      if ((totals[ingredient] or {}).count or 0) < count then
-        return false
-      end
-    end
-    return true
-  end
-
-  -- Keep stocked: a low watched item that a node can craft is crafted up to its refill
-  -- target (or just above the limit), unless a job for it is already open, the
-  -- ingredients are missing, or the last job failed a short while ago.
-  local function request_crafts(states)
-    local now = logistics_hub.env.clock()
-    for item, state in pairs(states) do
-      local name = state.is_low and hub.crafter_for(item)
-      local asked = hub.craft_asked[item]
-      local wait = (name and failed_last(name, item)) and logistics_hub.CRAFT_BACKOFF_SECONDS
-        or logistics_hub.CRAFT_RETRY_SECONDS
-      local is_due = not asked or now - asked >= wait
-      if name and is_due and not has_open_job(name, item) and has_ingredients(name, item) then
-        local watch = config.watches[item]
-        local wanted = logistics.recovery_level(watch) - state.count
-        hub.craft_asked[item] = now
-        local defer = options.defer or function(job) job() end
-        defer(function()
-          local result, err = hub.craft(item, math.max(1, wanted))
-          if not result then
-            log("crafting %s on %s: %s", item, name, tostring(err))
-          end
-        end)
-      end
-    end
-  end
-
   local function raise_level_alerts(sent)
     local list = {}
     for _, alert in ipairs(sent) do
@@ -241,7 +161,7 @@ function logistics_hub_levels.attach(hub, internal)
     hub.levels_due, hub.levels_at = false, logistics_hub.env.clock()
     local states, changes = logistics.evaluate(config, hub.totals(), hub.states)
     hub.states = states
-    request_crafts(states)
+    hub.keep_stocked(states) -- CraftNet: level demands (logistics_hub_craftnet)
     hub.updated = logistics_hub.env.time()
 
     local wanted = logistics.output_states(config, states)

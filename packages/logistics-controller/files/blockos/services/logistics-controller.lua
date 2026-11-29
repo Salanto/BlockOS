@@ -17,6 +17,8 @@
 
 -- The nodes as they last reported (hub.snapshot_nodes).
 local NODES_FILE = "etc/blockos/logistics-nodes"
+-- CraftNet's orders and demands (craftnet_book), so a restart loses no order.
+local BOOK_FILE = "etc/blockos/craftnet-book"
 -- Seconds between saves of the node snapshots (reports arrive every few seconds).
 local SNAPSHOT_SECONDS = 60
 -- Reports waiting to be handled; past this the oldest go (each one is full state).
@@ -103,7 +105,14 @@ local function run(ctx)
   end
 
   local ports = logistics_ports.new(config, save)
+  local book_path = import("paths").top(BOOK_FILE)
   local hub = logistics_hub.new({
+    book = {
+      state = fs.exists(book_path) and fsx.read_table(book_path) or nil,
+      save = function(state)
+        return pcall(fsx.write_table, book_path, state)
+      end,
+    },
     config = config,
     save = save,
     defer = defer,
@@ -224,6 +233,7 @@ local function run(ctx)
         sleep(logistics_hub.LEVELS_SECONDS)
         hub.check_levels_if_due()
         hub.check_nodes()
+        hub.craftnet_tick()
         if snapshot_due and os.clock() - snapshot_at >= SNAPSHOT_SECONDS then
           save_snapshot()
         end
@@ -256,6 +266,7 @@ local function run(ctx)
   if snapshot_due then
     save_snapshot() -- the service is stopping on purpose: keep the latest
   end
+  hub.save_book(true)
   hub.stop()
   if not ok then
     error(err, 0)

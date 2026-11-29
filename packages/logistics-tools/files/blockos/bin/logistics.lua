@@ -31,8 +31,11 @@
 --   logistics node side <side>         on a node: which modem is the storage network
 --   logistics node alone               on a node: stop reporting to a controller that
 --                                      is gone for good, run alone again
---   logistics craft [<item> [count]]  crafting: what can be made, jobs, start one
+--   logistics craft [<item> [count]]  crafting: what can be made, jobs, order some
 --                                      (logistics craft help: teaching and recipes)
+--   logistics orders                   CraftNet orders and refills, with why they wait
+--   logistics order <item> [count] [output]   order items (delivered to the output)
+--   logistics order cancel|resume <id>       stop an order, or resume a held one
 --   logistics rename <name> | --clear  on the controller: register as logistics-<name>
 --   --server <name>                    use the controller "logistics-<name>"
 local args = { ... }
@@ -61,6 +64,7 @@ local function print_usage()
   print("       logistics levels import <node>")
   print("       logistics node forget|private <node> | side <side> | alone")
   print("       logistics craft [<item> [count]] | craft help")
+  print("       logistics orders | order <item> [count] [output] | order cancel|resume <id>")
   print("       logistics rename <name> | rename --clear")
 end
 
@@ -577,6 +581,8 @@ elseif command == "node" and options.words[2] == "alone" then
   end
 elseif command == "craft" then
   import("logistics_craft_cli").run(options.words, function() return connect(options) end)
+elseif command == "order" or command == "orders" then
+  import("logistics_craft_cli").orders(options.words, function() return connect(options) end)
 elseif command == nil or REMOTE_COMMANDS[command] then
   local connection = connect(options)
   if not connection then

@@ -142,7 +142,7 @@ function logistics_crafter.new(options)
     local jobs = {}
     for _, job in ipairs(crafter.jobs) do
       jobs[#jobs + 1] = { item = job.item, count = job.count, made = job.made,
-        state = job.state, running = #job.runs, note = job.note }
+        state = job.state, running = #job.runs, note = job.note, tag = job.tag }
     end
     for _, job in ipairs(crafter.history) do
       jobs[#jobs + 1] = job
@@ -225,10 +225,22 @@ function logistics_crafter.new(options)
   -- Jobs and runs
   ---------------------------------------------------------------------------
 
-  local function find_job(item)
+  -- A job by item and tag (CraftNet tags each order's job; jobs without a tag are the
+  -- ones started on this node or by older controllers).
+  local function find_job(item, tag)
     for index, job in ipairs(crafter.jobs) do
-      if job.item == item then
+      if job.item == item and job.tag == tag then
         return job, index
+      end
+    end
+    return nil
+  end
+
+  -- Is this job still in the list (it may have finished while a run advanced)?
+  local function index_of(job)
+    for index, each in ipairs(crafter.jobs) do
+      if each == job then
+        return index
       end
     end
     return nil
@@ -237,27 +249,29 @@ function logistics_crafter.new(options)
   --- Start (or extend) a job.
   -- @tparam string item
   -- @tparam number count How many to make.
+  -- @tparam[opt] string tag CraftNet's job tag: jobs with different tags are separate
+  --   (they take turns on shared machines), the same tag extends its job.
   -- @treturn[1] table { item, count, state }
   -- @treturn[2] nil
   -- @treturn[2] string error message
-  function crafter.start(item, count)
+  function crafter.start(item, count, tag)
     local recipe = recipes[item]
     if not (recipe and recipe.is_ready) then
       return nil, "no recipe for " .. tostring(item) .. " on this node"
     end
     local most = logistics_crafter.MAX_RUNS * recipe.makes
     count = math.min(math.max(1, math.floor(count)), most)
-    local job = find_job(item)
+    local job = find_job(item, tag)
     if job then
       job.count = math.max(job.count, job.made + count)
-      return { item = item, count = job.count, state = job.state }
+      return { item = item, count = job.count, state = job.state, tag = tag }
     end
     if #crafter.jobs >= logistics_crafter.MAX_JOBS then
       return nil, "too many crafting jobs waiting"
     end
-    job = { item = item, count = count, made = 0, state = "queued", runs = {} }
+    job = { item = item, count = count, made = 0, state = "queued", runs = {}, tag = tag }
     crafter.jobs[#crafter.jobs + 1] = job
-    return { item = item, count = count, state = job.state }
+    return { item = item, count = count, state = job.state, tag = tag }
   end
 
   local function finish(job, state, why)
@@ -266,13 +280,13 @@ function logistics_crafter.new(options)
       release(run)
     end
     job.runs = {}
-    local _, index = find_job(job.item)
+    local index = index_of(job)
     if index then
       table.remove(crafter.jobs, index)
     end
     -- `at` (real ms) lets the controller tell a new failure from one it already raised.
     table.insert(crafter.history, 1, { item = job.item, count = job.count, made = job.made,
-      state = state, note = why, at = os.epoch("utc") })
+      state = state, note = why, at = os.epoch("utc"), tag = job.tag })
     while #crafter.history > logistics_crafter.HISTORY do
       table.remove(crafter.history)
     end
@@ -281,8 +295,18 @@ function logistics_crafter.new(options)
   end
 
   --- Stop a job; what is in its machines goes back to storage.
-  function crafter.cancel(item)
-    local job = find_job(item)
+  -- @tparam string item
+  -- @tparam[opt] string tag The job's tag; without one, the first job for the item.
+  function crafter.cancel(item, tag)
+    local job = find_job(item, tag)
+    if not job and tag == nil then
+      for _, each in ipairs(crafter.jobs) do
+        if each.item == item then
+          job = each
+          break
+        end
+      end
+    end
     if not job then
       return nil, "no job for " .. tostring(item)
     end
@@ -487,12 +511,12 @@ function logistics_crafter.new(options)
     job.state = "running"
     local runs = table.move(job.runs, 1, #job.runs, 1, {}) -- runs may end meanwhile
     for _, run in ipairs(runs) do
-      if find_job(job.item) ~= job then
+      if not index_of(job) then
         return -- the job finished (failed) meanwhile
       end
       advance(job, recipe, run)
     end
-    if find_job(job.item) == job and #job.runs == 0 and job.made >= job.count then
+    if index_of(job) and #job.runs == 0 and job.made >= job.count then
       finish(job, "done")
     end
   end
@@ -508,7 +532,7 @@ function logistics_crafter.new(options)
     end
     local jobs = table.move(crafter.jobs, 1, #crafter.jobs, 1, {}) -- jobs may end meanwhile
     for _, job in ipairs(jobs) do
-      if find_job(job.item) == job then
+      if index_of(job) then
         tick_job(job)
       end
     end
