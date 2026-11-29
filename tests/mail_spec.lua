@@ -122,6 +122,21 @@ return function(t)
     cleanup()
   end)
 
+  t.it("a mailbox move a crash cut off is finished when the store opens", function()
+    local import = t.fresh_import()
+    local diskstore = fake_drives(import, function() return 100000 end)
+    local fsx = import("fsx")
+    local old, new = "/sandbox-disk1/blockos-mail/bob", "/sandbox-disk2/blockos-mail/bob"
+    fsx.write_table(old, { "old" })
+    fsx.write_raw(new .. fsx.STAGED, textutils.serialise({ "new" }))
+    fsx.write_table(import("paths").top("var/blockos-mail.journal"),
+      { state = "commit", writes = { new }, deletes = { old } })
+    local store = diskstore.open("blockos-mail")
+    t.eq(store.read("bob")[1], "new", "the newer mailbox wins")
+    t.ok(not fs.exists(old), "only one copy is left")
+    cleanup()
+  end)
+
   t.it("a store without disks says so; the package server may use the computer", function()
     local import = t.fresh_import()
     local diskstore = import("diskstore")

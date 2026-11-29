@@ -52,4 +52,50 @@ return function(t)
     t.ok(not fs.exists(dir .. "/complete.tmp"), "leftover temp file kept")
     t.eq(t.read(dir .. "/moved"), "newest copy")
   end)
+
+  t.it("a transaction writes and deletes across folders all at once", function()
+    local fsx = t.fresh_import()("fsx")
+    local journal = t.sandbox .. "/tx.journal"
+    t.write(t.sandbox .. "/disk1/box", "old")
+    local transaction = fsx.transaction(journal)
+    transaction.write(t.sandbox .. "/disk2/box", "new")
+    transaction.write(t.sandbox .. "/disk2/box.meta", "meta")
+    transaction.delete(t.sandbox .. "/disk1/box")
+    t.eq(transaction.commit(), true)
+    t.eq(t.read(t.sandbox .. "/disk2/box"), "new")
+    t.eq(t.read(t.sandbox .. "/disk2/box.meta"), "meta")
+    t.ok(not fs.exists(t.sandbox .. "/disk1/box"), "the old copy is gone")
+    t.ok(not fs.exists(t.sandbox .. "/disk2/box" .. fsx.STAGED), "nothing staged is left")
+    t.ok(not fs.exists(journal), "the journal is gone")
+  end)
+
+  t.it("a transaction cut off before its commit changes nothing", function()
+    local fsx = t.fresh_import()("fsx")
+    local journal = t.sandbox .. "/tx.journal"
+    local old, new = t.sandbox .. "/disk1/box", t.sandbox .. "/disk2/box"
+    t.write(old, "old")
+    t.write(new .. fsx.STAGED, "half writ")
+    fsx.write_table(journal, { state = "prepare", writes = { new }, deletes = { old } })
+    t.ok(fsx.recover(journal))
+    t.eq(t.read(old), "old")
+    t.ok(not fs.exists(new) and not fs.exists(new .. fsx.STAGED), "the staged copy is removed")
+    t.ok(not fs.exists(journal))
+    t.ok(not fsx.recover(journal), "nothing left to settle")
+  end)
+
+  t.it("a transaction cut off after its commit is finished", function()
+    local fsx = t.fresh_import()("fsx")
+    local journal = t.sandbox .. "/tx.journal"
+    local old, new = t.sandbox .. "/disk1/box", t.sandbox .. "/disk2/box"
+    local other = t.sandbox .. "/disk2/other"
+    t.write(old, "old")
+    t.write(new .. fsx.STAGED, "new")
+    t.write(other, "already moved") -- its staged copy was moved in before the crash
+    fsx.write_table(journal, { state = "commit", writes = { other, new }, deletes = { old } })
+    t.ok(fsx.recover(journal))
+    t.eq(t.read(new), "new")
+    t.eq(t.read(other), "already moved", "steps already done are not undone")
+    t.ok(not fs.exists(old), "the old copy is deleted")
+    t.ok(not fs.exists(journal))
+  end)
 end
