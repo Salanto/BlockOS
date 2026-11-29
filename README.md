@@ -509,6 +509,13 @@ item, or "create items" when everything is from one mod), set its role, tick its
 from the items inside (or a whole mod), or make it a hold chest. `logistics chest <chest>`
 prints the same contents.
 
+**Wired and wireless together (`relay`).** Rednet messages stay on the modem network they
+were sent on: a computer only on cable cannot reach one with only an ender modem. Run
+`relay on` on one computer that has both kinds (the domain controller is a good choice) and
+it passes messages between them: rednet's own repeat protocol, the same as CC's `repeat`
+program. `relay` shows whether it relays and how much. One or two relays are enough. When
+`dsa` gets no answer from a computer, this is the usual cause.
+
 **GPS (`gps-host`).** Positions come from CC's GPS: four host computers with wireless or
 ender modems, not all at the same height. Install `gps-host` on each (`pkg install
 gps-host`, which ends by showing the command below) and give it that computer's own coordinates: look at the computer, read

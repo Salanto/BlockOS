@@ -224,8 +224,15 @@ actions[2] = {
 -- Remote admin: ask the computer itself (protocol blockos.manage, domain admins only).
 local function manage_call(host, op, call_args, timeout)
   local rpc = import("rpc")
-  return rpc.call(host.id, import("manage").PROTOCOL, op, call_args,
+  local result, err = rpc.call(host.id, import("manage").PROTOCOL, op, call_args,
     { relogin = true, retries = 0, timeout = timeout })
+  -- The usual cause: this computer and that one share no modem network (cable only here,
+  -- wireless only there). A relay on a computer with both connects them.
+  if result == nil and tostring(err):find("^no answer") then
+    err = err .. " (no shared modem network? 'relay on' on a computer with both a wired"
+      .. " and a wireless modem connects them)"
+  end
+  return result, err
 end
 
 -- What applying its roles would change (the computer asks the controller and the package
