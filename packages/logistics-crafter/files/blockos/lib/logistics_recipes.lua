@@ -20,6 +20,8 @@
 -- Pure functions over plain tables (tested without hardware).
 -- @module logistics_recipes
 
+local logistics = import("logistics")
+
 local logistics_recipes = {}
 
 logistics_recipes.KINDS = { supply = true, wait = true, retrieve = true }
@@ -149,7 +151,7 @@ end
 -- @treturn string|nil the scrap item found
 function logistics_recipes.failed_item(recipe, contents)
   for _, item in ipairs(recipe.scrap) do
-    if (contents[item] or 0) > 0 then
+    if logistics.count_of(contents, item) > 0 then
       return item
     end
   end

@@ -19,7 +19,7 @@ return function(t)
         if moved >= wanted then
           break
         end
-        if here and here.name == stack.name and here.count < STACK then
+        if here and here.name == stack.name and here.nbt == stack.nbt and here.count < STACK then
           local amount = math.min(STACK - here.count, wanted - moved)
           here.count = here.count + amount
           moved = moved + amount
@@ -31,7 +31,8 @@ return function(t)
         end
         if not target.slots[target_slot] then
           local amount = math.min(STACK, wanted - moved)
-          target.slots[target_slot] = { name = stack.name, count = amount }
+          target.slots[target_slot] = { name = stack.name, nbt = stack.nbt, count = amount,
+            enchantments = stack.enchantments }
           moved = moved + amount
         end
       end
@@ -49,13 +50,14 @@ return function(t)
           list = function()
             local listed = {}
             for slot, stack in pairs(chest.slots) do
-              listed[slot] = { name = stack.name, count = stack.count }
+              listed[slot] = { name = stack.name, count = stack.count, nbt = stack.nbt }
             end
             return listed
           end,
           getItemDetail = function(slot)
             local stack = chest.slots[slot]
-            return stack and { name = stack.name, count = stack.count, displayName = stack.name }
+            return stack and { name = stack.name, count = stack.count, nbt = stack.nbt,
+              displayName = stack.name, enchantments = stack.enchantments }
           end,
           pushItems = function(to_name, slot, limit) return push(name, to_name, slot, limit) end,
         },
@@ -139,6 +141,45 @@ return function(t)
     _, _, _, inventories = read()
     local partial = assert(sorting.request(inventories, "dirt", 192))
     t.eq(partial.moved, 64, "the 2-slot output had room for one more stack")
+  end)
+
+  t.it("item keys tell variants apart; a plain id means any of them", function()
+    local logistics = t.fresh_import()("logistics")
+    t.eq(logistics.item_key({ name = "minecraft:iron_ingot" }), "minecraft:iron_ingot")
+    local mending = logistics.item_key({ name = "minecraft:enchanted_book", nbt = "a1b2" })
+    t.eq(mending, "minecraft:enchanted_book#a1b2")
+    t.ok(logistics.is_variant(mending))
+    t.eq(logistics.base_item(mending), "minecraft:enchanted_book")
+    t.ok(logistics.item_matches(mending, "minecraft:enchanted_book"), "plain id: any variant")
+    t.ok(logistics.item_matches(mending, mending), "its own key")
+    t.ok(not logistics.item_matches("minecraft:enchanted_book#ffff", mending), "not another")
+    t.ok(not logistics.item_matches("minecraft:enchanted_book", mending),
+      "a plain stack is not that variant")
+    local counts = { ["minecraft:enchanted_book"] = 1, [mending] = { count = 2 },
+      ["minecraft:enchanted_book#ffff"] = 4 }
+    t.eq(logistics.count_of(counts, "minecraft:enchanted_book"), 7)
+    t.eq(logistics.count_of(counts, mending), 2)
+  end)
+
+  t.it("variants are counted, labelled and delivered apart", function()
+    local chests, read, sorting = setup()
+    chests.storage_b.slots[1] = { name = "book", nbt = "a1b2", count = 2,
+      enchantments = { { name = "minecraft:mending", displayName = "Mending" } } }
+    chests.storage_b.slots[2] = { name = "book", nbt = "c3d4", count = 3,
+      enchantments = { { displayName = "Unbreaking III" }, { displayName = "Efficiency V" } } }
+    chests.storage_b.slots[3] = { name = "book", count = 1 }
+    local totals, _, _, inventories = read()
+    t.eq(totals["book#a1b2"].count, 2)
+    t.eq(totals["book#a1b2"].label, "book (Mending)")
+    t.eq(totals["book#c3d4"].label, "book (Unbreaking III +1)")
+    t.eq(totals.book.count, 1, "plain stacks keep the plain id")
+
+    local exact = assert(sorting.request(inventories, "book#c3d4", 5))
+    t.eq(exact.moved, 3, "only that variant")
+    t.eq(chests.out.slots[1].nbt, "c3d4")
+    _, _, _, inventories = read()
+    local any = assert(sorting.request(inventories, "book", 2))
+    t.eq(any.moved, 2, "a plain id takes any variant")
   end)
 
   t.it("a request without an output chest says how to set one up", function()

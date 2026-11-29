@@ -38,15 +38,40 @@ logistics_hub.LEVELS_SECONDS = 2
 -- to report once (until then the totals miss whatever the silent ones hold).
 logistics_hub.WARMUP_SECONDS = 30
 
--- How many of an item a node has: its last report, minus moves made since that the
--- report does not include yet (they wait in entry.pending until a report with their
--- seq arrives). A report never overwrites a fresher count this way, and a move is
--- never subtracted twice.
+-- A report's counts and labels per plain id, every variant added up (built once per
+-- report: a plain id is asked for far more often than a report changes).
+local function by_base(entry)
+  if not entry.by_base then
+    local counts, labels = {}, {}
+    for key, found in pairs(entry.report.totals or {}) do
+      local base = logistics.base_item(key)
+      counts[base] = (counts[base] or 0) + (found.count or 0)
+      if not logistics.is_variant(key) then
+        labels[base] = found.label
+      elseif not labels[base] and found.label then
+        -- "Enchanted Book (Mending)" -> "Enchanted Book"
+        labels[base] = found.label:gsub(" %(.-%)$", ""):gsub(" #%w+$", "")
+      end
+    end
+    entry.by_base = { counts = counts, labels = labels }
+  end
+  return entry.by_base
+end
+
+-- How many of an item a node has (a variant's key, or a plain id for every variant):
+-- its last report, minus moves made since that the report does not include yet (they
+-- wait in entry.pending until a report with their seq arrives). A report never
+-- overwrites a fresher count this way, and a move is never subtracted twice.
 local function count_on(entry, item)
-  local found = (entry.report.totals or {})[item]
-  local count = found and found.count or 0
+  local count
+  if logistics.is_variant(item) then
+    local found = (entry.report.totals or {})[item]
+    count = found and found.count or 0
+  else
+    count = by_base(entry).counts[item] or 0
+  end
   for _, move in ipairs(entry.pending or {}) do
-    if move.item == item then
+    if logistics.item_matches(move.item, item) then
       count = count - move.count
     end
   end
@@ -150,20 +175,42 @@ function logistics_hub.new(options)
     return false
   end
 
-  --- Item totals over the nodes `visible` allows (default: all).
-  -- @treturn table [item] = { count, label, nodes = { [node] = count } }
+  --- Item totals over the nodes `visible` allows (default: all): one entry per plain id
+  -- with every variant added up, and one per variant (its key, see logistics.item_key).
+  -- @treturn table [item] = { count, label, nodes = { [node] = count }, variants? }
+  --   (`variants`: on a plain id, how many variant keys it has)
   function hub.totals(visible)
     local totals = {}
+    local function add(item, count, label, node)
+      local total = totals[item] or { count = 0, label = label, nodes = {} }
+      total.count = total.count + count
+      total.label = total.label or label
+      total.nodes[node] = (total.nodes[node] or 0) + count
+      totals[item] = total
+      return total
+    end
+    local variants = {} -- [plain id] = { [variant key] = true }
     for _, name in ipairs(hub.node_names(visible)) do
       local entry = hub.nodes[name]
-      for item, found in pairs(entry.report.totals or {}) do
-        local count = count_on(entry, item)
-        local total = totals[item] or { count = 0, label = found.label, nodes = {} }
-        total.count = total.count + count
-        total.label = total.label or found.label
-        total.nodes[name] = (total.nodes[name] or 0) + count
-        totals[item] = total
+      local index = by_base(entry)
+      for base in pairs(index.counts) do
+        add(base, count_on(entry, base), index.labels[base] or base, name)
       end
+      for key, found in pairs(entry.report.totals or {}) do
+        if logistics.is_variant(key) then
+          add(key, count_on(entry, key), found.label or key, name)
+          local base = logistics.base_item(key)
+          variants[base] = variants[base] or {}
+          variants[base][key] = true
+        end
+      end
+    end
+    for base, keys in pairs(variants) do
+      local count = 0
+      for _ in pairs(keys) do
+        count = count + 1
+      end
+      totals[base].variants = count
     end
     return totals
   end
@@ -270,6 +317,7 @@ function logistics_hub.new(options)
       found.label = found.label or (old_totals[item] and old_totals[item].label) or item
     end
     entry.report, entry.proxy, entry.seen = report, proxy, logistics_hub.env.clock()
+    entry.by_base = nil -- a new report: count again
     -- Moves this report includes no longer need subtracting (all of them when the
     -- node restarted: its counts are fresh).
     local kept = {}

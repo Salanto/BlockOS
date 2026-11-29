@@ -25,6 +25,72 @@
 
 local logistics = {}
 
+------------------------------------------------------------------------------
+-- Items and their variants
+------------------------------------------------------------------------------
+--
+-- An item's key is its id, plus "#" and its NBT hash when the stack carries NBT (an
+-- enchanted book, a potion, a damaged tool, a fluid cell): such variants are counted
+-- and moved apart. Asking for the plain id means any variant (a watch on potions counts
+-- them all, a request for an enchanted book takes any); asking for a key with "#"
+-- means exactly that one. Item ids never contain "#".
+
+logistics.VARIANT_MARK = "#"
+
+--- The key of a stack from list() or getItemDetail ({ name, nbt? }).
+-- @tparam table stack
+-- @treturn string
+function logistics.item_key(stack)
+  if stack.nbt then
+    return stack.name .. logistics.VARIANT_MARK .. stack.nbt
+  end
+  return stack.name
+end
+
+--- Is this the key of one variant (rather than a plain id, meaning any)?
+-- @tparam string key
+-- @treturn boolean
+function logistics.is_variant(key)
+  return key:find(logistics.VARIANT_MARK, 1, true) ~= nil
+end
+
+--- The plain id of a key ("minecraft:potion#ab12" -> "minecraft:potion").
+-- @tparam string key
+-- @treturn string
+function logistics.base_item(key)
+  local mark = key:find(logistics.VARIANT_MARK, 1, true)
+  return mark and key:sub(1, mark - 1) or key
+end
+
+--- Does an item with key `key` answer a request for `wanted`?
+-- @tparam string key A stack's key.
+-- @tparam string wanted A plain id (any variant) or a variant's key (exactly it).
+-- @treturn boolean
+function logistics.item_matches(key, wanted)
+  if key == wanted then
+    return true
+  end
+  return not logistics.is_variant(wanted) and logistics.base_item(key) == wanted
+end
+
+--- How many of `wanted` a table of counts holds, adding up variants for a plain id.
+-- @tparam table counts [key] = number, or [key] = { count }
+-- @tparam string wanted
+-- @treturn number
+function logistics.count_of(counts, wanted)
+  if logistics.is_variant(wanted) then
+    local found = counts[wanted]
+    return type(found) == "table" and (found.count or 0) or (found or 0)
+  end
+  local total = 0
+  for key, found in pairs(counts) do
+    if logistics.item_matches(key, wanted) then
+      total = total + (type(found) == "table" and (found.count or 0) or found)
+    end
+  end
+  return total
+end
+
 logistics.DEFAULT_POLL_SECONDS = 10
 logistics.DEFAULT_SHARE = 0.5
 logistics.RECOVERY_MARGIN = 0.05

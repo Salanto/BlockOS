@@ -3,6 +3,8 @@
 -- attached directly or through wired modems.
 -- @module storage_sources.inventory
 
+local logistics = import("logistics")
+
 local inventory = {}
 
 inventory.kind = "inventory"
@@ -10,7 +12,8 @@ inventory.kind = "inventory"
 --- The peripheral API to use (tests replace it with a stub).
 inventory.peripheral = peripheral
 
--- Item labels never change, so each is looked up only once. Neither do sizes.
+-- Item labels never change, so each is looked up only once (per variant). Neither do
+-- sizes.
 local labels = {}
 local sizes = {}
 
@@ -78,23 +81,42 @@ local function fill_of(name, slots)
   return { used = used, size = ok and size or nil }
 end
 
+-- What tells a variant apart, for its label: its first enchantment, wear, or else the
+-- start of its NBT hash ("Enchanted Book (Mending)", "Iron Pickaxe (damaged)").
+local function variant_label(detail, stack)
+  local name = detail and detail.displayName or stack.name
+  if not stack.nbt then
+    return name
+  end
+  local enchantments = detail and detail.enchantments
+  if type(enchantments) == "table" and enchantments[1] then
+    local first = enchantments[1].displayName or enchantments[1].name or "?"
+    local more = #enchantments > 1 and (" +" .. (#enchantments - 1)) or ""
+    return name .. " (" .. first .. more .. ")"
+  end
+  if detail and (detail.damage or 0) > 0 then
+    return name .. " (damaged)"
+  end
+  return name .. " #" .. stack.nbt:sub(1, 4)
+end
+
 --- Add up the items in one inventory.
 -- @tparam string name Peripheral name.
--- @treturn table [item] = { count, label }
+-- @treturn table [item key] = { count, label } (see logistics.item_key)
 -- @treturn table fill: { used, size } slots, for fill bars without extra calls
 function inventory.read(name)
   local block = inventory.peripheral.wrap(name)
   local items = {}
   local slots = block.list()
   for slot, stack in pairs(slots) do
-    local entry = items[stack.name]
+    local key = logistics.item_key(stack)
+    local entry = items[key]
     if not entry then
-      if not labels[stack.name] then
-        local detail = block.getItemDetail(slot)
-        labels[stack.name] = detail and detail.displayName or stack.name
+      if not labels[key] then
+        labels[key] = variant_label(block.getItemDetail(slot), stack)
       end
-      entry = { count = 0, label = labels[stack.name] }
-      items[stack.name] = entry
+      entry = { count = 0, label = labels[key] }
+      items[key] = entry
     end
     entry.count = entry.count + stack.count
   end
@@ -111,7 +133,7 @@ end
 -- Logistics (optional source functions; sources without them are only counted).
 
 --- @tparam string name
--- @treturn table [slot] = { name, count }
+-- @treturn table [slot] = { name, count, nbt? }
 function inventory.list(name)
   return inventory.peripheral.wrap(name).list()
 end
