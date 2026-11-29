@@ -39,26 +39,10 @@ icons.SPRITES = {
 }
 
 --- How many colours each cell of a picture needs ("." counts as the wallpaper).
+-- @function colours_per_cell
 -- @tparam {string...} sprite
 -- @treturn number The most any cell needs.
-function icons.colours_per_cell(sprite)
-  local most = 0
-  for cell_y = 0, 1 do
-    for cell_x = 0, 2 do
-      local seen, count = {}, 0
-      for dy = 1, 3 do
-        for dx = 1, 2 do
-          local letter = sprite[cell_y * 3 + dy]:sub(cell_x * 2 + dx, cell_x * 2 + dx)
-          if not seen[letter] then
-            seen[letter], count = true, count + 1
-          end
-        end
-      end
-      most = math.max(most, count)
-    end
-  end
-  return most
-end
+icons.colours_per_cell = pixels.colours_per_cell
 
 local BY_TITLE = {
   ["Terminal"] = "terminal", ["Apps"] = "apps", ["Get apps"] = "apps",
