@@ -133,4 +133,37 @@ return function(t)
     discovery.find("pkg", "blockos.pkg")
     t.eq(asked, 3, "forget looks again at once")
   end)
+  t.it("a placed computer keeps its GPS position for when the modem is gone", function()
+    local import = t.fresh_import()
+    local net = import("net")
+    import("config").set(net.POSITION_SETTING, nil)
+    local fix = { -62.4, 65, 58.2 }
+    net.env.locate = function() return fix[1], fix[2], fix[3] end
+    local pos, source = net.position()
+    t.eq(source, "gps")
+    t.eq(pos.x, -62, "whole blocks")
+    t.eq(net.saved_position().z, 58, "saved on the way")
+    fix = {} -- the modem came off
+    pos, source = net.position()
+    t.eq(source, "saved")
+    t.eq(pos.x, -62)
+    net.save_position(nil)
+    pos, source = net.position()
+    t.eq(pos, nil)
+    t.ok(source:find("no GPS fix", 1, true))
+    t.ok(not net.parse_position("1 2"), "three numbers")
+    t.eq(net.parse_position("1, -2, 3").y, -2)
+  end)
+
+  t.it("turtles and pocket computers never use a saved position", function()
+    local import = t.fresh_import()
+    local net = import("net")
+    import("device").kind = function() return "turtle" end
+    net.save_position({ x = 1, y = 2, z = 3 })
+    net.env.locate = function() return nil end
+    local pos = net.position()
+    t.eq(pos, nil, "a turtle has moved since")
+    t.ok(not net.is_stationary())
+    net.save_position(nil)
+  end)
 end

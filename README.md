@@ -528,7 +528,14 @@ Every host checks itself every 10 minutes: it sends one GPS request itself, and 
 other host that answers, the distance its modem measured must match the distance between the
 two settings. When one does not, it warns (a notice, and an alert in a domain) and names the
 host that is off, so a moved host or a typo is caught before it makes every reading wrong.
-One other host in range is enough to check. When hosts disagree, `gps-host check` on one of them lists every
+One other host in range is enough to check.
+
+**Computers without a wireless modem.** GPS needs a wireless or ender modem on the device
+itself. A placed computer (not a turtle or pocket) keeps its position once it has had a GPS
+fix: put a modem on for a few seconds (it saves the position at once, also at boot) and take
+it off again. `position` shows where it is and how it knows, `position save` asks GPS now,
+`position set <x> <y> <z>` gives it by hand. Turtles and pocket computers move, so they always
+need their own wireless modem. When hosts disagree, `gps-host check` on one of them lists every
 answer it hears: where each host says it is, the distance the modem measured and the
 distance it should be; a single row off points at that host, every row off at this one.
 

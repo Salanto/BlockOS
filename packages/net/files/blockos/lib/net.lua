@@ -17,6 +17,21 @@ local wire = import("wire")
 
 local net = {}
 
+--- What net calls outside itself; tests replace it.
+net.env = {
+  locate = function(timeout)
+    return gps.locate(timeout)
+  end,
+}
+
+--- The setting that keeps a placed computer's position: "x y z" (from GPS once, or set by
+-- hand with `position set`), so it knows where it is without a wireless modem.
+net.POSITION_SETTING = "blockos.net.position"
+config.define(net.POSITION_SETTING, {
+  description = "This computer's position, \"x y z\": saved from GPS, or 'position set'.",
+  type = "string",
+})
+
 net.HOST_PROTOCOL = "blockos"
 net.ANNOUNCE_PROTOCOL = "blockos.announce"
 net.RENAME_EVENT = "blockos_net_rename"
@@ -352,17 +367,68 @@ function net.self_name()
   return net.hostname() or ("#" .. os.getComputerID())
 end
 
---- Where this computer is, by GPS (needs GPS hosts in range of a wireless modem).
+--- Where this computer is: by GPS (needs GPS hosts in range of a wireless modem), else,
+-- on a computer that never moves, the position it saved from an earlier fix or was given
+-- (`position`), so a modem put on once is enough.
 -- @tparam[opt] number timeout Seconds to wait for answers (default 2).
 -- @treturn[1] table { x, y, z } in whole blocks
+-- @treturn[1] string where it came from: "gps" or "saved"
 -- @treturn[2] nil
 -- @treturn[2] string why not
 function net.position(timeout)
-  local ok, x, y, z = pcall(gps.locate, timeout or 2)
-  if not (ok and x) then
-    return nil, "no GPS fix: are GPS hosts in range of a wireless modem?"
+  local ok, x, y, z = pcall(net.env.locate, timeout or 2)
+  if ok and x then
+    local pos = { x = math.floor(x + 0.5), y = math.floor(y + 0.5), z = math.floor(z + 0.5) }
+    -- A computer that never moves keeps it: its wireless modem may be gone next time.
+    if net.is_stationary() then
+      local saved = net.saved_position()
+      if not saved or saved.x ~= pos.x or saved.y ~= pos.y or saved.z ~= pos.z then
+        net.save_position(pos)
+      end
+    end
+    return pos, "gps"
   end
-  return { x = math.floor(x + 0.5), y = math.floor(y + 0.5), z = math.floor(z + 0.5) }
+  local saved = net.is_stationary() and net.saved_position() or nil
+  if saved then
+    return saved, "saved"
+  end
+  return nil, "no GPS fix: are GPS hosts in range of a wireless modem?"
+end
+
+--- Does this device stay where it is (a computer, not a turtle or pocket computer)?
+-- Only those keep a saved position.
+-- @treturn boolean
+function net.is_stationary()
+  local kind = device.kind()
+  return kind == "computer" or kind == "command"
+end
+
+--- Read a position typed by a person or kept in the setting: "x y z" or "x, y, z".
+-- @tparam string text
+-- @treturn[1] table { x, y, z }
+-- @treturn[2] nil
+-- @treturn[2] string error message
+function net.parse_position(text)
+  local x, y, z = tostring(text or ""):match(
+    "^%s*(%-?%d+)[%s,]+(%-?%d+)[%s,]+(%-?%d+)%s*$")
+  x, y, z = tonumber(x), tonumber(y), tonumber(z)
+  if not (x and y and z) then
+    return nil, "a position is three whole numbers: x y z"
+  end
+  return { x = x, y = y, z = z }
+end
+
+--- This computer's saved position (from GPS once, or set by hand), or nil.
+-- @treturn table|nil { x, y, z }
+function net.saved_position()
+  local value = config.get(net.POSITION_SETTING)
+  return value and net.parse_position(value) or nil
+end
+
+--- Keep a position for this computer; nil forgets it.
+-- @tparam[opt] table pos { x, y, z }
+function net.save_position(pos)
+  config.set(net.POSITION_SETTING, pos and string.format("%d %d %d", pos.x, pos.y, pos.z) or nil)
 end
 
 --- Forget all state (tests).
