@@ -295,6 +295,9 @@ end
 
 -- The role, with a chest's rules: "storage (hold)", "storage: iron_ingot, create:*".
 local function describe_role(row)
+  if row.role == "port" and row.port then
+    return row.port == "paired" and "port (paired)" or "port (pairing...)"
+  end
   if row.hold then
     return row.role .. " (hold)"
   end

@@ -26,6 +26,21 @@ function logistics_tool.describe_fill(row)
   return row.used .. "/" .. row.size .. " slots"
 end
 
+--- What a chest is, in at most 8 characters, with what matters most about it: a port's
+-- pairing (`port ok` / `pairing`), a depot, a hold chest; else its role.
+-- @tparam table row A row of the storages op.
+-- @treturn string
+function logistics_tool.role_text(row)
+  if row.role == "port" and row.port then
+    return row.port == "paired" and "port ok" or "pairing"
+  elseif row.role == "output" and row.pos then
+    return "depot"
+  elseif row.hold then
+    return "hold"
+  end
+  return tostring(row.role)
+end
+
 --- A list line: the name filling the screen's width, the number lined up at the right,
 -- an optional short note after it.
 -- @tparam string name
@@ -602,15 +617,14 @@ function logistics_tool.run(connection)
     rowless = { f = true, m = true },
     load = function() return connection.call("storages") end,
     describe = function(row)
-      -- The second half of a double chest is counted with its first half.
+      -- What matters first, so a small screen never cuts it off: node, what the chest is
+      -- (with a port's pairing), its fill; the label takes the width that is left.
       local fill = row.is_missing and "missing"
-        or (row.twin_of and ("half of " .. row.twin_of)) or describe_fill(row)
-      local depot = (row.role == "output" and row.pos) and " depot" or ""
-      if row.port then
-        depot = " " .. row.port
-      end
-      return string.format("%-10s %-16s %-7s %s%s", ui.fit(row.node or "", 10),
-        ui.fit(row.label, 16), row.role, fill, depot)
+        or (row.twin_of and "half") or (row.size and (row.used .. "/" .. row.size)) or "-"
+      local width = ui.size() - 4
+      local label_width = math.max(6, width - 10 - 8 - 7 - 3)
+      return string.format("%-10s %-" .. label_width .. "s %-8s %s", ui.fit(row.node or "", 10),
+        ui.fit(row.label, label_width), logistics_tool.role_text(row), fill)
     end,
     role = function(row) return row.role == "ignore" and "faint" or nil end,
     -- How full each chest is, as a meter where the row has room.

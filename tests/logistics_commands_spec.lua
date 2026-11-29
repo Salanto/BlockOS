@@ -126,4 +126,15 @@ return function(t)
     t.ok(line:find("5 Pink Dye  storage-color: Pink Dye -> spare (out of a hold chest)", 1,
       true), line)
   end)
+  t.it("the Storage list says what a chest is in 8 characters, pairing included", function()
+    local tool = t.fresh_import()("logistics_tool")
+    t.eq(tool.role_text({ role = "port", port = "paired" }), "port ok")
+    t.eq(tool.role_text({ role = "port", port = "pairing" }), "pairing")
+    t.eq(tool.role_text({ role = "output", pos = { x = 1, y = 2, z = 3 } }), "depot")
+    t.eq(tool.role_text({ role = "storage", hold = true }), "hold")
+    t.eq(tool.role_text({ role = "storage" }), "storage")
+    for _, text in ipairs({ "port ok", "pairing", "depot", "storage", "machine", "recycle" }) do
+      t.ok(#text <= 8, text)
+    end
+  end)
 end
