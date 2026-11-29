@@ -313,6 +313,45 @@ return function(t)
     t.eq(seen[2], "bbb@7")
   end)
 
+  t.it("tab_app's search: / filters by every word, Enter keeps it, actions get the match",
+    function()
+      local import = t.fresh_import()
+      local screen = window.create(term.current(), 1, 1, 40, 10, false)
+      local previous = term.redirect(screen)
+      local got, shown = {}, nil
+      local rows = { { name = "Iron Ingot", id = "minecraft:iron_ingot" },
+        { name = "Iron Nugget", id = "minecraft:iron_nugget" },
+        { name = "Brass Ingot", id = "create:brass_ingot" } }
+      t.with_input(function()
+        import("tab_app").run({
+          title = "Test",
+          tabs = { {
+            title = "Items",
+            searchable = true,
+            load = function() return rows end,
+            describe = function(row) return row.name end,
+            search_text = function(row) return row.name .. " " .. row.id end,
+            keys = { g = function(row) got[#got + 1] = row.name end },
+          } },
+        })
+      end, {
+        { "char", "/" }, { "paste", "ingot create" }, { "key", keys.enter },
+        { "char", "g" },
+        { "key", keys.backspace }, -- clears the filter
+        { "char", "/" }, { "char", "i" }, { "char", "r" },
+        { "key", keys.enter }, { "key", keys.down }, { "char", "g" },
+        { "char", "/" }, { "paste", "zzz" }, { "key", keys.enter },
+        { "char", "g" }, -- nothing matches: no row, no action
+        { "char", "q" },
+      })
+      term.redirect(previous)
+      shown = screen.getLine(3)
+      t.eq(got[1], "Brass Ingot", "found by its id too, every word must match")
+      t.eq(got[2], "Iron Nugget", "the second iron row")
+      t.eq(#got, 2, "no action on an empty result")
+      t.ok(shown ~= nil)
+    end)
+
   t.it("the Meadow wallpaper and the icon pictures paint in dots", function()
     local import = t.fresh_import()
     local pixels = import("pixels")

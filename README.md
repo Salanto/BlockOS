@@ -491,6 +491,17 @@ react`. The old words (`request`, `storage`, `capabilities`, `craft teach`, `ren
 still work for one release and print their new spelling. Everywhere, `remove` drops
 something (`del` and `forget` still work).
 
+**Searching.** In the full-screen `logistics` tool, `/` opens a search bar on the Catalog,
+Overview, Storage, Nodes and Crafting tabs: type part of a name or item id and the list
+filters as you type (every word must match), Enter keeps the filter so the tab's keys work
+on what is left, Backspace clears it. In the Catalog, `g` works like `logistics get`: what
+is in stock comes now, the rest is made after a yes.
+
+**Taking a node off the network.** On the node: `pkg remove logistics-node` (and
+`logistics-crafter` if it crafts), or `logistics node alone` to keep it running on its own.
+Then on any computer: `logistics node forget <node>`. Forgetting a node whose computer
+still runs logistics-node does nothing lasting: its next report brings it back.
+
 **Chest filters and hold chests.** `logistics chest <chest> filter <item...>` limits a
 storage chest to some items (`mod:*` takes a whole mod): sorting puts those items there
 first and nothing else goes in; `chest <chest> filter clear` lifts it. `logistics chest

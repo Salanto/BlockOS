@@ -127,6 +127,7 @@ function logistics_tool.run(connection)
 
   tabs[1] = {
     title = "Overview",
+    searchable = true,
     load = function()
       local data, err = connection.call("status")
       if data and data.nodes == 0 then
@@ -170,23 +171,46 @@ function logistics_tool.run(connection)
   tabs[2] = {
     title = "Catalog",
     rowless = { W = true },
+    searchable = true,
+    search_text = function(row) return row.label .. " " .. row.item end,
     load = function() return connection.call("catalog") end,
     describe = function(row)
       return string.format("%-20s %7d %s", row.label, row.count, row.is_watched and "watched" or "")
     end,
     hints = { { "w", "Watch" }, { "W", "Watch all" }, { "g", "Get" } },
     keys = {
+      -- Like `logistics get`: what is in stock now, the rest made after a yes.
       g = function(row)
         local answers = ui.form("Get " .. row.label .. " (" .. row.count .. " stored)",
           { { label = "How many (" .. DEFAULT_REQUEST .. "): " } })
-        if answers then
-          local count = tonumber(answers[1]) or DEFAULT_REQUEST
-          local result, err = connection.call("request", { item = row.item, count = count })
-          if result then
-            set_message(describe_request(result, count))
-          else
-            set_message(err, "error")
-          end
+        if not answers then
+          return
+        end
+        local count = tonumber(answers[1]) or DEFAULT_REQUEST
+        local result, err = connection.call("request", { item = row.item, count = count })
+        local moved = result and result.moved or 0
+        if moved >= count then
+          return set_message(describe_request(result, count))
+        end
+        local missing = count - moved
+        local output = result and result.output or nil
+        local answer = connection.call("order", { item = row.item, count = missing,
+          output = output, preview = true })
+        if not (answer and answer.preview and answer.preview.ok) then
+          return set_message(result and describe_request(result, count) or err, "warn")
+        end
+        local question = string.format("%s%d more can be made. Make them?",
+          moved > 0 and (moved .. " came from stock. ") or "", missing)
+        if not ui.confirm(question) then
+          return set_message(result and describe_request(result, count) or "Not made.")
+        end
+        local placed, order_error = connection.call("order", { item = row.item,
+          count = missing, output = output })
+        if placed then
+          set_message(string.format("Order #%d: %d %s; follow it with logistics orders.",
+            placed.order or 0, missing, row.label), "ok")
+        else
+          set_message(order_error, "error")
         end
       end,
       w = function(row)
@@ -213,6 +237,7 @@ function logistics_tool.run(connection)
 
   tabs[3] = {
     title = "Alarms",
+    searchable = true,
     rowless = { s = true, t = true },
     load = function() return load_watches() end,
     describe = function(row)
@@ -352,6 +377,7 @@ function logistics_tool.run(connection)
 
   tabs[5] = {
     title = "Storage",
+    searchable = true,
     rowless = { f = true, m = true },
     load = function() return connection.call("storages") end,
     describe = function(row)
@@ -390,6 +416,7 @@ function logistics_tool.run(connection)
 
   tabs[6] = {
     title = "Nodes",
+    searchable = true,
     load = function() return connection.call("nodes") end,
     describe = function(row)
       local health = row.is_stale and "STALE" or "ok"
@@ -410,6 +437,7 @@ function logistics_tool.run(connection)
   -- Crafting: jobs first, then what can be crafted.
   tabs[7] = {
     title = "Crafting",
+    searchable = true,
     load = function()
       local recipes, err = connection.call("recipes")
       if not recipes then
