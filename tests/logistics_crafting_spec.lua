@@ -306,8 +306,11 @@ return function(t)
     advance(300)
     hub.check_levels()
     t.eq(#asked, 2)
-    hub.nodes.smeltery.report.totals[ZINC].count = 0
+    -- The node's next report has no zinc left.
+    local report = hub.nodes.smeltery.report
+    report.totals[ZINC] = { count = 0, label = "Zinc" }
     advance(301)
+    hub.update("smeltery", report, hub.nodes.smeltery.proxy)
     hub.check_levels()
     t.eq(#asked, 2, "no zinc anywhere: not asked")
   end)
