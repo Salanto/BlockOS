@@ -399,6 +399,14 @@ row is **held** (one alert, nothing more is tried) until `logistics order resume
 `logistics order cancel <id>` stops an order and empties its machines into storage. Programs
 place orders like players do (the `order` operation).
 
+Crafting nodes ask for work themselves: whenever machines are free, a node asks the
+controller and gets batches of the most urgent orders it can start (player orders before
+refills), at most 16 runs each, so one big order spreads over every free machine on every
+node. Each batch reserves its ingredients, and requests can't take reserved items. A node
+that goes quiet gives its batches back after two minutes. `logistics capabilities` shows the
+crafting machines per node (each machine group and machine block, how many are busy) and
+the totals for the network.
+
 `logistics map` (or `m` in the Storage tab) shows a node as a map: inputs and outputs on the
 left, storage on the right with fill bars, and items flying along the lines as they are sorted
 or requested; Tab shows the next node. Advanced computers get colours and mouse clicks; basic

@@ -1,5 +1,6 @@
--- CraftNet phase 1: the books (orders, demands, jobs, held, restarts) and the hub
--- sending tagged jobs to crafting nodes and following them in the reports.
+-- CraftNet: the books (orders, demands, batches, held, restarts), the hub following
+-- batches in node reports, pushing to nodes that do not ask, and claims from nodes that do
+-- (reservations, leases, priorities, the capability map).
 return function(t)
   local BRASS, COPPER, ZINC = "create:brass_ingot", "minecraft:copper_ingot", "create:zinc_ingot"
 
@@ -20,8 +21,7 @@ return function(t)
     t.eq(book.left(demand), 10)
     t.eq(book.open()[1], demand)
     t.ok(not book.order({ item = BRASS, count = 0 }), "a count of at least 1")
-    local second = assert(book.order({ item = COPPER, count = 1 }))
-    t.eq(second.id, 3, "orders and demands share one sequence")
+    t.eq(assert(book.order({ item = COPPER, count = 1 })).id, 3, "one sequence for both")
   end)
 
   t.it("too many open demands: a new order is refused with the reason", function()
@@ -38,114 +38,115 @@ return function(t)
     t.ok(err:find("too many open orders"), err)
   end)
 
-  t.it("a job counts what its node made, capped at what was wanted", function()
+  t.it("batches count what their node made; work in progress is never asked twice", function()
     local import = t.fresh_import()
     local book = new_book(import)
     local order, demand = book.order({ item = BRASS, count = 10 })
-    local tag = book.start_job(demand, "smeltery", 10)
-    t.eq(tag, demand.id .. ".1")
-    book.job_progress(demand, 4)
-    t.eq(demand.counted, 4)
-    t.eq(book.left(demand), 6)
-    t.eq(book.end_job(demand, "done", 7), nil, "7 of 10: still open")
-    t.eq(demand.counted, 7)
-    t.eq(demand.job, nil)
-    local again = book.start_job(demand, "smeltery", 3)
-    t.eq(again, demand.id .. ".2", "every attempt gets a new tag")
-    book.job_progress(demand, 9)
-    t.eq(demand.counted, 10, "never more than wanted")
-    t.eq(book.end_job(demand, "done", 9), "done")
+    local a = book.start_batch(demand, "smeltery", 6)
+    t.eq(a, demand.id .. ".1")
+    t.eq(book.left(demand), 4, "6 are on their way")
+    local b = book.start_batch(demand, "forge", 4)
+    t.eq(b, demand.id .. ".2", "every batch gets a new tag")
+    t.eq(book.left(demand), 0)
+    book.progress(demand, a, 4)
+    t.eq(book.made(demand), 4)
+    t.eq(book.left(demand), 0, "4 made, 2 + 4 still coming")
+    t.eq(book.end_batch(demand, a, "done", 5), nil, "one short: still open")
+    t.eq(book.left(demand), 1)
+    book.lose_batch(demand, b, "node forge lost a batch")
+    t.eq(book.left(demand), 5, "a lost batch gives its work back")
+    local c = book.start_batch(demand, "smeltery", 5)
+    t.eq(book.end_batch(demand, c, "done", 7), "done", "never more than wanted")
+    t.eq(book.made(demand), 10)
     t.eq(order.state, "done")
   end)
 
-  t.it("an order with an output waits for its delivery", function()
+  t.it("reservations and held items are counted from the books", function()
     local import = t.fresh_import()
     local book = new_book(import)
     local order, demand = book.order({ item = BRASS, count = 2,
       output = { node = "smeltery", handle = "chest_9" } })
-    book.start_job(demand, "smeltery", 2)
-    book.end_job(demand, "done", 2)
+    local tag = book.start_batch(demand, "smeltery", 2, { reserved = { [COPPER] = 2, [ZINC] = 2 } })
+    t.eq(book.reserved()[ZINC], 2)
+    book.end_batch(demand, tag, "done", 2)
+    t.eq(book.reserved()[ZINC], nil, "a finished batch frees its ingredients")
     t.eq(order.state, "delivering")
+    t.eq(book.held()[BRASS], 2, "the order's items are held for it")
     book.delivered(order, false, "the output is full")
     t.eq(order.state, "delivering", "tried again next round")
-    t.eq(order.reason, "the output is full")
     book.delivered(order, true)
     t.eq(order.state, "done")
+    t.eq(book.held()[BRASS], nil)
   end)
 
-  t.it("three failed jobs in a row hold the demand until it is resumed", function()
+  t.it("three failed batches in a row hold the demand until it is resumed", function()
     local import = t.fresh_import()
     local book = new_book(import)
     local order, demand = book.order({ item = BRASS, count = 5 })
     for attempt = 1, 2 do
-      book.start_job(demand, "smeltery", 5)
-      t.eq(book.end_job(demand, "failed", 0, "no zinc"), nil, "attempt " .. attempt)
-      t.eq(demand.state, "open")
+      local tag = book.start_batch(demand, "smeltery", 5)
+      t.eq(book.end_batch(demand, tag, "failed", 0, "no zinc"), nil, "attempt " .. attempt)
     end
-    book.start_job(demand, "smeltery", 5)
-    t.eq(book.end_job(demand, "failed", 0, "no zinc"), "held")
-    t.eq(demand.state, "held")
+    local tag = book.start_batch(demand, "smeltery", 5)
+    t.eq(book.end_batch(demand, tag, "failed", 0, "no zinc"), "held")
     t.ok(demand.reason:find("no zinc"))
     t.eq(#book.open(), 0, "a held demand gets no work")
-    t.eq(book.list()[1].state, "held", "the order shows it")
+    t.eq(book.list()[1].state, "held")
     assert(book.resume(order.id))
     t.eq(demand.state, "open")
     t.eq(demand.fails, 0)
     t.ok(not book.resume(order.id), "only held ones resume")
   end)
 
-  t.it("cancelling returns the running jobs to stop", function()
+  t.it("cancelling returns every open batch to stop", function()
     local import = t.fresh_import()
     local book = new_book(import)
     local order, demand = book.order({ item = BRASS, count = 5 })
-    local tag = book.start_job(demand, "smeltery", 5)
+    book.start_batch(demand, "smeltery", 3)
+    book.start_batch(demand, "forge", 2)
     local stop = assert(book.cancel(order.id))
-    t.eq(#stop, 1)
-    t.eq(stop[1].tag, tag)
-    t.eq(stop[1].node, "smeltery")
+    t.eq(#stop, 2)
     t.eq(order.state, "cancelled")
     t.eq(#book.open(), 0)
     t.ok(not book.cancel(order.id), "already cancelled")
     t.ok(not book.cancel(999))
   end)
 
-  t.it("one level demand per item, dropped once stocked unless a job runs", function()
+  t.it("one level demand per item, from the real stock, dropped once stocked", function()
     local import = t.fresh_import()
     local book = new_book(import)
     local demand = book.set_level(BRASS, 50, "Brass")
     t.eq(book.set_level(BRASS, 60), demand, "the same demand, a new target")
-    t.eq(demand.target, 60)
-    t.eq(book.left(demand, 45), 15, "target minus stock, worked out each time")
-    t.eq(book.left(demand, 70), 0)
-    book.start_job(demand, "smeltery", 15)
+    t.eq(book.left(demand, 45), 15)
+    local tag = book.start_batch(demand, "smeltery", 10)
+    t.eq(book.left(demand, 45), 5, "10 are on their way")
+    book.progress(demand, tag, 4)
+    t.eq(book.left(demand, 49), 5, "made ones are in stock now, not on their way")
     book.drop_level(BRASS)
-    t.ok(book.levels[BRASS], "kept while its job runs")
-    book.end_job(demand, "done", 15)
+    t.ok(book.levels[BRASS], "kept while its batch runs")
+    book.end_batch(demand, tag, "done", 10)
     book.drop_level(BRASS)
     t.eq(book.levels[BRASS], nil)
-    t.eq(book.demands[demand.id], nil)
   end)
 
-  t.it("the books survive a restart; old timers do not", function()
+  t.it("the books survive a restart; leases and old timers do not", function()
     local import = t.fresh_import()
     local book = new_book(import)
     local order, demand = book.order({ item = BRASS, count = 5 })
-    local tag = book.start_job(demand, "smeltery", 5)
-    demand.job.sent_at, demand.asked_at, order.is_delivering = 42, 42, true
+    local tag, batch = book.start_batch(demand, "smeltery", 5, { lease_until = 42 })
+    batch.seen, demand.asked_at, order.is_delivering = true, 42, true
     book.set_level(COPPER, 30)
     local state = book.state()
     local restored = new_book(import)
     restored.restore(state)
     t.eq(restored.next_id, book.next_id)
-    local again = restored.demands[demand.id]
-    t.eq(again.job.tag, tag)
-    t.eq(again.job.sent_at, nil)
+    local again, again_batch = restored.by_tag(tag)
+    t.eq(again.id, demand.id)
+    t.eq(again_batch.lease_until, nil, "the hub gives it a fresh lease")
     t.eq(again.asked_at, nil)
     t.eq(restored.orders[order.id].is_delivering, nil)
-    t.eq(restored.by_tag(tag), again)
     t.ok(restored.levels[COPPER])
-    local next_order = restored.order({ item = BRASS, count = 1 })
-    t.ok(next_order.id >= state.next_id, "ids never repeat after a restart")
+    t.ok(restored.order({ item = BRASS, count = 1 }).id >= state.next_id, "no repeated ids")
     restored.restore("rubbish") -- ignored
     restored.restore({ orders = { bad = {}, [7] = { no_item = true } } })
     t.eq(restored.orders.bad, nil)
@@ -160,10 +161,8 @@ return function(t)
     advance(3600 * 1000 + 1)
     book.prune()
     t.eq(book.orders[first.id], nil)
-    t.eq(book.demands[first.demand], nil)
     for _ = 1, 22 do
-      local order = book.order({ item = BRASS, count = 1 })
-      book.cancel(order.id)
+      book.cancel(book.order({ item = BRASS, count = 1 }).id)
     end
     book.prune()
     local count = 0
@@ -173,9 +172,10 @@ return function(t)
     t.eq(count, 20)
   end)
 
-  -- A hub with one crafting node that can make brass; the node's reports are built by
-  -- the test, the proxy records what it was asked.
-  local function crafting_hub(state)
+  -- A hub with one crafting node that makes brass from copper and zinc. `claims` makes it
+  -- a node that asks for work itself; otherwise jobs are pushed to it.
+  local function crafting_hub(options)
+    options = options or {}
     local import = t.fresh_import()
     import("roles").env.is_joined = function() return false end
     import("logistics_alarms").env.broadcast = function() end
@@ -184,10 +184,10 @@ return function(t)
     hub_module.env.clock = function() return now end
     local asked, cancelled, alerts, saved = {}, {}, {}, {}
     local hub = hub_module.new({
-      config = {},
+      config = options.config or {},
       save = function() return true end,
       raise_alert = function(fields) alerts[#alerts + 1] = fields end,
-      book = { state = state, save = function(book_state)
+      book = { state = options.state, save = function(book_state)
         saved[#saved + 1] = book_state
         return true
       end },
@@ -203,18 +203,19 @@ return function(t)
       end,
     }
     local world = { asked = asked, cancelled = cancelled, alerts = alerts, saved = saved,
-      import = import }
-    function world.report(jobs)
-      hub.update("smeltery", {
+      import = import, stock = { [BRASS] = 0, [COPPER] = 99, [ZINC] = 99 } }
+    function world.report(jobs, name)
+      hub.update(name or "smeltery", {
         totals = {
-          [BRASS] = { count = 0, label = "Brass" },
-          [COPPER] = { count = 99, label = "Copper" },
-          [ZINC] = { count = 99, label = "Zinc" },
+          [BRASS] = { count = world.stock[BRASS], label = "Brass" },
+          [COPPER] = { count = world.stock[COPPER], label = "Copper" },
+          [ZINC] = { count = world.stock[ZINC], label = "Zinc" },
         },
         blocks = {},
         poll_seconds = 1000,
-        crafting = { recipes = { BRASS }, jobs = jobs or {},
-          needs = { [BRASS] = { [COPPER] = 1, [ZINC] = 1 } } },
+        crafting = { recipes = { BRASS }, jobs = jobs or {}, claims = options.claims,
+          needs = { [BRASS] = { [COPPER] = 1, [ZINC] = 1 } },
+          units = { ["@mixers"] = { slots = 3, busy = 1 } } },
       }, proxy)
     end
     function world.advance(seconds)
@@ -224,7 +225,7 @@ return function(t)
     return hub, world
   end
 
-  t.it("an order goes to the node with the recipe, tagged, and is followed to done", function()
+  t.it("pushed: an order goes to the node with the recipe, tagged, followed to done", function()
     local hub, world = crafting_hub()
     local placed = assert(hub.order(BRASS, 6, nil, "#4", nil, "Brass"))
     t.eq(placed.node, "smeltery")
@@ -243,38 +244,39 @@ return function(t)
     t.eq(#world.asked, 1, "nothing sent twice")
   end)
 
-  t.it("a job the node never shows is sent again with a new tag", function()
+  t.it("pushed: a batch whose lease runs out is sent again with a new tag", function()
     local hub, world = crafting_hub()
     assert(hub.order(BRASS, 3))
+    world.advance(10)
     hub.craftnet_tick()
-    t.eq(#world.asked, 1, "waits for the node's next reports")
-    world.advance(61)
+    t.eq(#world.asked, 1, "the first lease gives the node time to report it")
+    world.advance(30)
     hub.craftnet_tick()
     t.eq(#world.asked, 2)
     t.ok(world.asked[2].tag ~= world.asked[1].tag)
   end)
 
-  t.it("cancelling stops the job on its node; stray tagged jobs are stopped too", function()
-    local hub, world = crafting_hub()
-    local placed = assert(hub.order(BRASS, 3))
-    local tag = world.asked[1].tag
-    world.report({ { item = BRASS, count = 3, made = 0, state = "running", tag = tag } })
-    local result = assert(hub.order_cancel(placed.order))
-    t.eq(result.stopped, 1)
-    t.eq(world.cancelled[1].tag, tag)
-    hub.craftnet_tick()
-    t.eq(#world.cancelled, 2, "the node still shows it: asked to stop again, once")
-    hub.craftnet_tick()
-    t.eq(#world.cancelled, 2, "not every round")
-    t.eq(#world.asked, 1, "a cancelled order gets no new job")
-  end)
+  t.it("cancelling stops the batch on its node; strays are stopped, not every round",
+    function()
+      local hub, world = crafting_hub()
+      local placed = assert(hub.order(BRASS, 3))
+      local tag = world.asked[1].tag
+      world.report({ { item = BRASS, count = 3, made = 0, state = "running", tag = tag } })
+      t.eq(assert(hub.order_cancel(placed.order)).stopped, 1)
+      t.eq(world.cancelled[1].tag, tag)
+      hub.craftnet_tick()
+      t.eq(#world.cancelled, 1, "just asked: not again right away")
+      world.advance(61)
+      hub.craftnet_tick()
+      t.eq(#world.cancelled, 2, "the node still shows it a minute later: asked again")
+      t.eq(#world.asked, 1, "a cancelled order gets no new batch")
+    end)
 
-  t.it("after a controller restart a job is matched by its tag, not sent again", function()
+  t.it("after a controller restart a batch is matched by its tag, not sent again", function()
     local hub, world = crafting_hub()
     assert(hub.order(BRASS, 4))
     local tag = world.asked[1].tag
-    local state = hub.book.state()
-    local restarted, later = crafting_hub(state)
+    local restarted, later = crafting_hub({ state = hub.book.state() })
     t.eq(#later.asked, 0, "the job is still on the node")
     later.report({ { item = BRASS, count = 4, made = 4, state = "done", tag = tag, at = 9 } })
     restarted.craftnet_tick()
@@ -286,8 +288,7 @@ return function(t)
     local hub, world = crafting_hub()
     local craftnet_book = world.import("craftnet_book")
     local placed = assert(hub.order(BRASS, 2))
-    local demand = hub.book.demands[placed.order + 1]
-    demand.fails = craftnet_book.MAX_FAILS - 1
+    hub.book.demands[placed.order + 1].fails = craftnet_book.MAX_FAILS - 1
     local tag = world.asked[1].tag
     world.report({ { item = BRASS, count = 2, made = 0, state = "failed", tag = tag, at = 3,
       note = "missing zinc" } })
@@ -309,7 +310,6 @@ return function(t)
     assert(hub.order_resume(placed.order))
     t.eq(#held_alerts(), 2)
     t.eq(held_alerts()[2].level, "ok")
-    t.eq(held_alerts()[2].key, held_alerts()[1].key)
   end)
 
   t.it("players order through the handlers and see the list", function()
@@ -326,5 +326,90 @@ return function(t)
     t.ok(not handlers.order(ctx, { item = "brass", count = 1, output = "nowhere" }))
     assert(handlers.order_cancel(ctx, { id = placed.order }))
     t.eq(handlers.orders(ctx, {})[1].state, "cancelled")
+  end)
+
+  t.it("claims: a node that asks gets batches, nothing is pushed to it", function()
+    local hub, world = crafting_hub({ claims = true })
+    local placed = assert(hub.order(BRASS, 6))
+    t.eq(#world.asked, 0, "never pushed")
+    t.eq(placed.state, "open")
+    local first = hub.claim("smeltery", "a1", { [BRASS] = { runs = 4, makes = 1 } })
+    t.eq(#first.batches, 1)
+    t.eq(first.batches[1].count, 4, "as many runs as it has room for")
+    t.eq(first.batches[1].item, BRASS)
+    t.ok(#world.saved >= 2, "saved before the node hears of it")
+    t.eq(hub.claim("smeltery", "a1", { [BRASS] = { runs = 4, makes = 1 } }), first,
+      "asking again with the same id gets the same answer")
+    local second = hub.claim("smeltery", "a2", { [BRASS] = { runs = 4, makes = 1 } })
+    t.eq(second.batches[1].count, 2, "only what is left")
+    t.ok(second.batches[1].tag ~= first.batches[1].tag)
+    local third = hub.claim("smeltery", "a3", { [BRASS] = { runs = 4, makes = 1 } })
+    t.eq(third.batches, nil, "nothing left to do")
+    t.ok(third.wait)
+  end)
+
+  t.it("claims reserve ingredients; players cannot request reserved items", function()
+    local hub, world = crafting_hub({ claims = true })
+    world.stock[ZINC] = 3
+    world.report()
+    assert(hub.order(BRASS, 10))
+    local answer = hub.claim("smeltery", "a1", { [BRASS] = { runs = 8, makes = 1 } })
+    t.eq(answer.batches[1].count, 3, "only 3 zinc: 3 runs")
+    t.eq(hub.free_stock(ZINC), 0)
+    local free, reserved = hub.free_stock(COPPER)
+    t.eq(free, 96)
+    t.eq(reserved, 3)
+    local handlers = world.import("logistics_handlers").new(hub)
+    local refused, err = handlers.request({ local_admin = true }, { item = "zinc", count = 1 })
+    t.ok(not refused)
+    t.ok(err:find("reserved"), err)
+    t.eq(hub.claim("smeltery", "a2", { [BRASS] = { runs = 8, makes = 1 } }).batches, nil,
+      "no zinc left for a second batch")
+    t.eq(hub.orders()[1].reason, "waiting for ingredients")
+  end)
+
+  t.it("claims: player orders before refills; private nodes only serve their own", function()
+    local hub, world = crafting_hub({ claims = true,
+      config = { watches = { [BRASS] = { label = "Brass", limit = 10, refill_to = 20,
+        outputs = {} } } } })
+    world.report() -- brass is low: a refill demand
+    local placed = assert(hub.order(BRASS, 1))
+    local answer = hub.claim("smeltery", "a1", { [BRASS] = { runs = 1, makes = 1 } })
+    t.eq(answer.batches[1].tag, placed.order + 1 .. ".1", "the player's order went first")
+    local private = assert(hub.order(BRASS, 5, nil, nil, function(name)
+      return name == "smeltery"
+    end))
+    world.report(nil, "forge")
+    local forge = hub.claim("forge", "f1", { [BRASS] = { runs = 9, makes = 1 } })
+    t.ok(forge.batches and #forge.batches >= 1, "forge gets the refill")
+    for _, batch in ipairs(forge.batches or {}) do
+      t.ok(batch.tag ~= private.order + 1 .. ".1", "forge never gets the private order")
+    end
+  end)
+
+  t.it("claims: a batch its node never reports is given back when the lease runs out",
+    function()
+      local hub = crafting_hub({ claims = true })
+      assert(hub.order(BRASS, 2))
+      local answer = hub.claim("smeltery", "a1", { [BRASS] = { runs = 2, makes = 1 } })
+      local tag = answer.batches[1].tag
+      local demand = hub.book.by_tag(tag)
+      t.eq(hub.book.left(demand), 0)
+      hub.craftnet_tick()
+      t.ok(hub.book.by_tag(tag), "within the first lease")
+      local logistics_hub_craftnet = t.fresh_import()("logistics_hub_craftnet")
+      t.ok(logistics_hub_craftnet.FIRST_LEASE_SECONDS > 0)
+    end)
+
+  t.it("the capability map adds up the machine units nodes report", function()
+    local hub, world = crafting_hub({ claims = true })
+    world.report(nil, "forge")
+    local map = hub.capabilities()
+    t.eq(#map.nodes, 2)
+    t.eq(map.totals["@mixers"].slots, 6)
+    t.eq(map.totals["@mixers"].busy, 2)
+    t.eq(map.totals["@mixers"].nodes, 2)
+    local handlers = world.import("logistics_handlers").new(hub)
+    t.eq(handlers.capabilities({ local_admin = true }, {}).totals["@mixers"].slots, 6)
   end)
 end

@@ -146,6 +146,51 @@ local function list_orders(connection)
   end
 end
 
+--- `logistics capabilities` (or `pools`): machine slots per node and in total.
+-- @tparam function connect function() -> connection | nil
+function logistics_craft_cli.capabilities(connect)
+  local connection = connect()
+  if not connection then
+    return
+  end
+  local map, err = connection.call("capabilities")
+  if not map then
+    return fail(err)
+  end
+  ui.title("Crafting machines (" .. connection.describe .. ")")
+  if #map.nodes == 0 then
+    ui.print("No crafting nodes yet: install logistics-crafter on a node next to machines.",
+      "dim")
+    return
+  end
+  table.sort(map.nodes, function(a, b) return a.name < b.name end)
+  for _, row in ipairs(map.nodes) do
+    local units = {}
+    for unit, figures in pairs(row.units) do
+      units[#units + 1] = string.format("%s %d/%d", unit, figures.busy or 0, figures.slots or 0)
+    end
+    table.sort(units)
+    local head = string.format("%s: %d recipe(s)%s", row.name, row.recipes or 0,
+      row.online and "" or " (offline)")
+    ui.print(head, row.online and "text" or "warn")
+    ui.print("  " .. (#units > 0 and table.concat(units, ", ") or "no machine units"), "dim")
+  end
+  local totals = {}
+  for unit, figures in pairs(map.totals) do
+    local only_one = figures.nodes == 1 and " (one node)" or ""
+    totals[#totals + 1] = { unit = unit, text = string.format("%-16s %3d free of %3d%s",
+      ui.fit(unit, 16), (figures.slots or 0) - (figures.busy or 0), figures.slots or 0,
+      only_one) }
+  end
+  table.sort(totals, function(a, b) return a.unit < b.unit end)
+  if #totals > 0 then
+    ui.title("Network")
+    for _, row in ipairs(totals) do
+      ui.print(row.text)
+    end
+  end
+end
+
 local function order_usage()
   print("Usage: logistics orders")
   print("       logistics order <item> [count] [output chest]")

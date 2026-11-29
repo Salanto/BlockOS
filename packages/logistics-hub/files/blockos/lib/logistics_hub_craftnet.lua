@@ -1,15 +1,20 @@
---- The hub's CraftNet part: orders, refills and the jobs they send to crafting nodes.
+--- The hub's CraftNet part: orders, refills, and the batches crafting nodes work on.
 -- Part of the hub (see logistics_hub): attached to a hub when it is made.
 --
--- The books (craftnet_book) hold what players and watches want. Every round
--- (hub.craftnet_tick, after the levels and from the controller's loop) each open demand
--- that has no job gets one: the node with the recipe is asked to craft what is left,
--- tagged with the demand's job tag. The node's reports carry its jobs with their tags,
--- so progress, the end of a job and failures come back without asking. A job the node
--- never shows is forgotten after CRAFT_RETRY_SECONDS and sent again; a job for a
--- demand that is gone (cancelled) is stopped on its node.
+-- The books (craftnet_book) hold what players and watches want. Work goes out in two
+-- ways:
 --
--- Nothing is sent while the hub warms up after a restart: the totals are not known yet.
+--   claim  a node with free machines asks (hub.claim) and gets batches of the most
+--          urgent demands it can start now. Nothing is handed out in advance, so new
+--          machines help at once and a lost node simply stops asking.
+--   push   a node that does not ask (older crafter) is sent its job, as before.
+--
+-- Every batch reserves the ingredients it was given and holds a lease. Its node renews
+-- the lease by reporting the job (with the batch's tag) every round; a lease that runs
+-- out gives the rest of the work back. Free stock = stock - reserved - held, and that is
+-- what players can request.
+--
+-- Nothing is handed out while the hub warms up after a restart: stock is not known yet.
 -- @module logistics_hub_craftnet
 
 local logistics = import("logistics")
@@ -20,6 +25,16 @@ local logistics_hub_craftnet = {}
 
 --- The books are saved at most this often (seconds) unless an id was handed out.
 logistics_hub_craftnet.SAVE_SECONDS = 5
+--- A new batch must show up in a report within this long, or it is given back.
+logistics_hub_craftnet.FIRST_LEASE_SECONDS = 30
+--- A batch its node reports keeps its lease this long after the last report.
+logistics_hub_craftnet.LEASE_SECONDS = 120
+--- Most runs one batch takes, so a big order spreads over every free machine.
+logistics_hub_craftnet.MAX_BATCH_RUNS = 16
+--- How long a node waits before asking again when there was nothing for it.
+logistics_hub_craftnet.WAIT_SECONDS = 5
+--- Answers to recent claims, by ask id (a repeated ask gets the same answer).
+logistics_hub_craftnet.KEEP_ANSWERS = 64
 
 local OPEN_JOB = { queued = true, running = true, waiting = true }
 local ENDED_JOB = { done = true, failed = true, cancelled = true }
@@ -34,6 +49,9 @@ function logistics_hub_craftnet.attach(hub, internal)
   book.restore(book_options.state)
   hub.book = book
   local saved_at = nil
+  local answers, answer_order = {}, {} -- recent claim answers by "node/ask"
+  local stopping = {} -- [tag] = clock of the last stop sent for a stray job
+
   local function defer(job)
     (options.defer or function(work) work() end)(job)
   end
@@ -47,8 +65,8 @@ function logistics_hub_craftnet.attach(hub, internal)
     defer(function() raise_alert(fields) end)
   end
 
-  --- Save the books if they changed: right away when an id was handed out (ids must
-  -- never repeat), else at most every SAVE_SECONDS.
+  --- Save the books if they changed: right away when asked or when an id was handed out
+  -- (ids must never repeat), else at most every SAVE_SECONDS.
   -- @tparam[opt] boolean force
   function hub.save_book(force)
     if not book.is_dirty or not book_options.save then
@@ -70,8 +88,19 @@ function logistics_hub_craftnet.attach(hub, internal)
   end
 
   ---------------------------------------------------------------------------
-  -- What nodes report
+  -- Stock and what nodes report
   ---------------------------------------------------------------------------
+
+  --- How many of an item nobody has claimed: stock - reserved - held.
+  -- @tparam string item
+  -- @tparam[opt] function visible
+  -- @treturn number free
+  -- @treturn number reserved (and held) for crafting
+  function hub.free_stock(item, visible)
+    local stock = ((hub.totals(visible)[item] or {}).count) or 0
+    local taken = (book.reserved()[item] or 0) + (book.held()[item] or 0)
+    return math.max(0, stock - taken), taken
+  end
 
   local function crafting_of(name)
     local entry = hub.nodes[name]
@@ -83,7 +112,12 @@ function logistics_hub_craftnet.attach(hub, internal)
     return crafting and crafting.jobs or {}
   end
 
-  -- An open job of the node for this item that has no tag (started before CraftNet).
+  -- Does the node ask for work itself (a crafter that claims)?
+  local function claims(name)
+    local crafting = crafting_of(name)
+    return crafting ~= nil and crafting.claims == true
+  end
+
   local function untagged_open_job(name, item)
     for _, job in ipairs(jobs_of(name)) do
       if job.item == item and job.tag == nil and OPEN_JOB[job.state] then
@@ -93,7 +127,6 @@ function logistics_hub_craftnet.attach(hub, internal)
     return nil
   end
 
-  -- Did the node's last job for this item fail? (Then wait longer before asking.)
   local function failed_last(name, item)
     for _, job in ipairs(jobs_of(name)) do
       if job.item == item then
@@ -103,41 +136,176 @@ function logistics_hub_craftnet.attach(hub, internal)
     return false
   end
 
-  -- Are the ingredients of one run in storage somewhere?
-  local function has_ingredients(name, item)
+  -- What one run of the node's recipe for an item takes: [ingredient] = count.
+  local function needs_of(name, item)
     local crafting = crafting_of(name)
-    local needs = crafting and crafting.needs and crafting.needs[item]
-    local totals = hub.totals()
-    for ingredient, count in pairs(needs or {}) do
-      if ((totals[ingredient] or {}).count or 0) < count then
-        return false
+    return crafting and crafting.needs and crafting.needs[item] or {}
+  end
+
+  -- How many runs the free stock covers (at most `most`).
+  local function runs_covered(needs, most)
+    local runs = most
+    for ingredient, count in pairs(needs) do
+      if count > 0 then
+        runs = math.min(runs, math.floor(hub.free_stock(ingredient) / count))
       end
     end
-    return true
+    return math.max(0, runs)
+  end
+
+  local function scaled(needs, runs)
+    local result = {}
+    for ingredient, count in pairs(needs) do
+      result[ingredient] = count * runs
+    end
+    return result
   end
 
   -- Only the nodes a demand may use (its orderer's view); nil = every node.
+  local function allows(demand, name)
+    if not demand.nodes then
+      return true
+    end
+    for _, allowed in ipairs(demand.nodes) do
+      if allowed == name then
+        return true
+      end
+    end
+    return false
+  end
+
   local function visible_for(demand)
     if not demand.nodes then
       return nil
     end
-    local allowed = {}
-    for _, name in ipairs(demand.nodes) do
-      allowed[name] = true
-    end
     return function(name)
-      return allowed[name] == true
+      return allows(demand, name)
     end
   end
 
-  local function stock_of(item)
-    return ((hub.totals()[item] or {}).count) or 0
+  ---------------------------------------------------------------------------
+  -- Following batches
+  ---------------------------------------------------------------------------
+
+  local function held_alert(demand)
+    local id = demand.order or demand.id -- what `logistics order resume` takes
+    raise({ key = ("craft-held/" .. id):sub(1, 64), level = "warn",
+      title = "Crafting " .. (demand.label or demand.item) .. " is held",
+      text = tostring(demand.reason) .. " (logistics order resume " .. id .. ")" })
+  end
+
+  local function batch_ended(demand, tag, job)
+    local result = book.end_batch(demand, tag, job.state, job.made, job.note)
+    if result == "held" then
+      held_alert(demand)
+    end
+    if job.state == "failed" then
+      demand.asked_at = logistics_hub.env.clock()
+    end
+  end
+
+  -- One batch: renew its lease from its node's report, or give it back.
+  local function follow_batch(demand, tag, batch, now)
+    if batch.untagged then
+      if not (hub.nodes[batch.node] and untagged_open_job(batch.node, demand.item)) then
+        book.lose_batch(demand, tag)
+      end
+      return
+    end
+    for _, job in ipairs(jobs_of(batch.node)) do
+      if job.tag == tag then
+        batch.seen = true
+        batch.lease_until = now + logistics_hub_craftnet.LEASE_SECONDS
+        if ENDED_JOB[job.state] then
+          batch_ended(demand, tag, job)
+        else
+          book.progress(demand, tag, job.made)
+        end
+        return
+      end
+    end
+    -- Not reported (yet): the lease decides. After a restart every batch gets a full one.
+    batch.lease_until = batch.lease_until or (now + logistics_hub_craftnet.LEASE_SECONDS)
+    if now >= batch.lease_until then
+      book.lose_batch(demand, tag, batch.seen and ("node " .. batch.node .. " lost a batch")
+        or nil)
+    end
   end
 
   ---------------------------------------------------------------------------
-  -- Delivering finished orders
+  -- Pushing to nodes that do not ask
   ---------------------------------------------------------------------------
 
+  local function push(demand, now)
+    local visible = visible_for(demand)
+    local left = book.left(demand, hub.free_stock(demand.item))
+    if left <= 0 then
+      return
+    end
+    local name = hub.crafter_for(demand.item, visible)
+    if not name then
+      book.block(demand, "no node has a recipe for " .. (demand.label or demand.item))
+      return
+    end
+    if claims(name) then
+      book.unblock(demand) -- it asks for work itself; nothing to push
+      return
+    end
+    if demand.target and untagged_open_job(name, demand.item) then
+      book.adopt(demand, name)
+      return
+    end
+    for _, batch in pairs(demand.batches) do
+      if batch.node == name then
+        return -- one pushed job per node at a time
+      end
+    end
+    local wait = failed_last(name, demand.item) and logistics_hub.CRAFT_BACKOFF_SECONDS or 0
+    if demand.asked_at and now - demand.asked_at < wait then
+      return
+    end
+    local needs = needs_of(name, demand.item)
+    if runs_covered(needs, 1) < 1 then
+      book.block(demand, "waiting for ingredients")
+      return
+    end
+    local proxy = hub.nodes[name].proxy
+    if not proxy.craft then
+      book.block(demand, "node " .. name .. " cannot be asked to craft")
+      return
+    end
+    local tag = book.start_batch(demand, name, left, { reserved = needs, pushed = true,
+      lease_until = now + logistics_hub_craftnet.FIRST_LEASE_SECONDS })
+    demand.asked_at = now
+    defer(function()
+      local result, err = proxy.craft(demand.item, left, tag)
+      if not result and demand.batches[tag] then
+        book.lose_batch(demand, tag, tostring(err))
+      end
+    end)
+  end
+
+  -- Jobs on nodes whose batch is gone (cancelled, given back, from before a restart
+  -- that lost it): stop them, at most once every CRAFT_RETRY_SECONDS each.
+  local function stop_strays(now)
+    for name, entry in pairs(hub.nodes) do
+      for _, job in ipairs(jobs_of(name)) do
+        if job.tag and OPEN_JOB[job.state] then
+          local demand = book.by_tag(job.tag)
+          local id = craftnet_book.parse_tag(job.tag)
+          local last = stopping[job.tag]
+          local is_due = not last or now - last >= logistics_hub.CRAFT_RETRY_SECONDS
+          if not demand and id and id < book.next_id and is_due and entry.proxy.craft_cancel then
+            local item, tag = job.item, job.tag
+            stopping[tag] = now
+            defer(function() entry.proxy.craft_cancel(item, tag) end)
+          end
+        end
+      end
+    end
+  end
+
+  -- Finished orders with an output: carry the items there.
   local function deliver(order)
     if order.is_delivering then
       return
@@ -164,117 +332,8 @@ function logistics_hub_craftnet.attach(hub, internal)
     end)
   end
 
-  ---------------------------------------------------------------------------
-  -- One round
-  ---------------------------------------------------------------------------
-
-  local function held_alert(demand)
-    local id = demand.order or demand.id -- what `logistics order resume` takes
-    raise({ key = ("craft-held/" .. id):sub(1, 64), level = "warn",
-      title = "Crafting " .. (demand.label or demand.item) .. " is held",
-      text = tostring(demand.reason) .. " (logistics order resume " .. id .. ")" })
-  end
-
-  local function job_ended(demand, job)
-    local result = book.end_job(demand, job.state, job.made, job.note)
-    if result == "held" then
-      held_alert(demand)
-    end
-    if job.state == "failed" then
-      demand.asked_at = logistics_hub.env.clock()
-    end
-  end
-
-  -- A demand with a job: follow it in its node's report.
-  local function follow(demand, now)
-    local job = demand.job
-    local entry = hub.nodes[job.node]
-    if job.untagged then
-      if not (entry and untagged_open_job(job.node, demand.item)) then
-        book.lose_job(demand)
-      end
-      return
-    end
-    for _, reported in ipairs(entry and jobs_of(job.node) or {}) do
-      if reported.tag == job.tag then
-        job.seen = true
-        if ENDED_JOB[reported.state] then
-          job_ended(demand, reported)
-        else
-          book.job_progress(demand, reported.made)
-        end
-        return
-      end
-    end
-    -- Not in the report: not arrived yet, or lost on the way (or the node is gone).
-    job.sent_at = job.sent_at or now
-    if now - job.sent_at >= logistics_hub.CRAFT_RETRY_SECONDS then
-      book.lose_job(demand, job.seen and "the node lost the job" or nil)
-    end
-  end
-
-  -- A demand without a job: send one, or say why not.
-  local function send(demand, now)
-    local visible = visible_for(demand)
-    local left = book.left(demand, stock_of(demand.item))
-    if left <= 0 then
-      return
-    end
-    local name = hub.crafter_for(demand.item, visible)
-    if not name then
-      book.block(demand, "no node has a recipe for " .. (demand.label or demand.item))
-      return
-    end
-    if demand.target and untagged_open_job(name, demand.item) then
-      book.adopt_job(demand, name)
-      return
-    end
-    local wait = failed_last(name, demand.item) and logistics_hub.CRAFT_BACKOFF_SECONDS or 0
-    if demand.asked_at and now - demand.asked_at < wait then
-      return
-    end
-    if not has_ingredients(name, demand.item) then
-      book.block(demand, "waiting for ingredients")
-      return
-    end
-    local proxy = hub.nodes[name].proxy
-    if not proxy.craft then
-      book.block(demand, "node " .. name .. " cannot be asked to craft")
-      return
-    end
-    local tag = book.start_job(demand, name, left)
-    demand.job.sent_at, demand.asked_at = now, now
-    defer(function()
-      local result, err = proxy.craft(demand.item, left, tag)
-      if not result and demand.job and demand.job.tag == tag then
-        book.lose_job(demand, tostring(err))
-      end
-    end)
-  end
-
-  -- Jobs on nodes for demands that are gone or moved on: stop them (asked again at most
-  -- every CRAFT_RETRY_SECONDS while the node still shows the job).
-  local stopping = {} -- [tag] = clock of the last stop sent
-  local function stop_orphans(now)
-    for name, entry in pairs(hub.nodes) do
-      for _, job in ipairs(jobs_of(name)) do
-        if job.tag and OPEN_JOB[job.state] then
-          local demand, is_known = book.by_tag(job.tag)
-          local id = craftnet_book.parse_tag(job.tag)
-          local is_ours = id ~= nil and (is_known or id < book.next_id)
-          local last = stopping[job.tag]
-          local is_due = not last or now - last >= logistics_hub.CRAFT_RETRY_SECONDS
-          if not demand and is_ours and is_due and entry.proxy.craft_cancel then
-            local item, tag = job.item, job.tag
-            stopping[tag] = now
-            defer(function() entry.proxy.craft_cancel(item, tag) end)
-          end
-        end
-      end
-    end
-  end
-
-  --- One CraftNet round: follow jobs, send new ones, deliver finished orders, save.
+  --- One CraftNet round: renew or give back leases, push to nodes that do not ask,
+  -- deliver finished orders, stop stray jobs, save.
   function hub.craftnet_tick()
     if hub.is_warming() then
       return
@@ -282,11 +341,11 @@ function logistics_hub_craftnet.attach(hub, internal)
     local now = logistics_hub.env.clock()
     book.prune()
     for _, demand in ipairs(book.open()) do
-      if demand.job then
-        follow(demand, now)
+      for tag, batch in pairs(demand.batches) do
+        follow_batch(demand, tag, batch, now)
       end
-      if not demand.job and (demand.state == "open" or demand.state == "blocked") then
-        send(demand, now)
+      if demand.state == "open" or demand.state == "blocked" then
+        push(demand, now)
       end
     end
     for _, order in pairs(book.orders) do
@@ -294,12 +353,96 @@ function logistics_hub_craftnet.attach(hub, internal)
         deliver(order)
       end
     end
-    stop_orphans(now)
+    stop_strays(now)
     hub.save_book()
   end
 
-  --- Keep stocked: low watched items with a recipe get a level demand; stocked ones lose
-  -- it (hub.check_levels calls this).
+  ---------------------------------------------------------------------------
+  -- Claims: nodes ask for work
+  ---------------------------------------------------------------------------
+
+  local function remember(key, answer)
+    answers[key] = answer
+    answer_order[#answer_order + 1] = key
+    while #answer_order > logistics_hub_craftnet.KEEP_ANSWERS do
+      answers[table.remove(answer_order, 1)] = nil
+    end
+  end
+
+  -- Demands the node could work on now, most urgent first: { demand, item }.
+  local function candidates(name, free)
+    local list = {}
+    for item in pairs(free) do
+      for _, demand in ipairs(book.open(item)) do
+        if allows(demand, name) and book.left(demand, hub.free_stock(item)) > 0 then
+          list[#list + 1] = demand
+        end
+      end
+    end
+    table.sort(list, function(a, b)
+      local pa = craftnet_book.PRIORITY[a.priority] or 9
+      local pb = craftnet_book.PRIORITY[b.priority] or 9
+      if pa ~= pb then
+        return pa < pb
+      end
+      return a.id < b.id
+    end)
+    return list
+  end
+
+  --- A node with free machines asks for work.
+  -- @tparam string name The node.
+  -- @tparam string ask Its id for this ask: asking again with the same id (a lost
+  --   answer) gets the same answer, never a second set of batches.
+  -- @tparam table free [item] = { runs, makes }: how many runs of each recipe it could
+  --   start right now, and how many one run makes.
+  -- @treturn table { batches = { { tag, item, count } } } or { wait = seconds }
+  function hub.claim(name, ask, free)
+    local key = name .. "/" .. tostring(ask)
+    if answers[key] then
+      return answers[key]
+    end
+    local wait = { wait = logistics_hub_craftnet.WAIT_SECONDS }
+    if hub.is_warming() or not hub.nodes[name] then
+      return wait
+    end
+    local now = logistics_hub.env.clock()
+    local room = {}
+    for item, offer in pairs(free) do
+      room[item] = math.min(math.floor(offer.runs or 0), logistics_hub_craftnet.MAX_BATCH_RUNS)
+    end
+    local batches = {}
+    for _, demand in ipairs(candidates(name, free)) do
+      local item = demand.item
+      local makes = math.max(1, math.floor(free[item].makes or 1))
+      local left = book.left(demand, hub.free_stock(item))
+      local runs = math.min(room[item], math.ceil(left / makes))
+      local needs = needs_of(name, item)
+      runs = runs_covered(needs, runs)
+      if runs >= 1 then
+        local tag = book.start_batch(demand, name, runs * makes, { reserved = scaled(needs, runs),
+          lease_until = now + logistics_hub_craftnet.FIRST_LEASE_SECONDS })
+        room[item] = room[item] - runs
+        batches[#batches + 1] = { tag = tag, item = item, count = runs * makes }
+      elseif room[item] > 0 then
+        book.block(demand, "waiting for ingredients")
+      end
+    end
+    local answer = wait
+    if #batches > 0 then
+      answer = { batches = batches }
+      hub.save_book(true) -- saved before the node hears of it
+    end
+    remember(key, answer)
+    return answer
+  end
+
+  ---------------------------------------------------------------------------
+  -- Keep stocked
+  ---------------------------------------------------------------------------
+
+  --- Low watched items with a recipe get a level demand; stocked ones lose it
+  -- (hub.check_levels calls this).
   -- @tparam table states [item] = level state
   function hub.keep_stocked(states)
     for item, state in pairs(states) do
@@ -319,6 +462,37 @@ function logistics_hub_craftnet.attach(hub, internal)
   end
 
   ---------------------------------------------------------------------------
+  -- What the network can do
+  ---------------------------------------------------------------------------
+
+  --- Machine slots per node and in total (from the units crafting nodes report).
+  -- @tparam[opt] function visible
+  -- @treturn table { nodes = { { name, online, units = { [unit] = { slots, busy } },
+  --   recipes } }, totals = { [unit] = { slots, busy, nodes } } }
+  function hub.capabilities(visible)
+    local result = { nodes = {}, totals = {} }
+    for _, name in ipairs(hub.node_names(visible)) do
+      local entry = hub.nodes[name]
+      local crafting = entry.report.crafting
+      if crafting then
+        local row = { name = name, online = not internal.is_stale(entry),
+          units = crafting.units or {}, recipes = #(crafting.recipes or {}) }
+        result.nodes[#result.nodes + 1] = row
+        for unit, figures in pairs(row.units) do
+          local total = result.totals[unit] or { slots = 0, busy = 0, nodes = 0 }
+          if row.online then
+            total.slots = total.slots + (figures.slots or 0)
+            total.busy = total.busy + (figures.busy or 0)
+          end
+          total.nodes = total.nodes + 1
+          result.totals[unit] = total
+        end
+      end
+    end
+    return result
+  end
+
+  ---------------------------------------------------------------------------
   -- Players
   ---------------------------------------------------------------------------
 
@@ -329,11 +503,12 @@ function logistics_hub_craftnet.attach(hub, internal)
   -- @tparam[opt] string by Who ordered it.
   -- @tparam[opt] function visible The orderer's view of the nodes.
   -- @tparam[opt] string label
-  -- @treturn[1] table { order = id, item, count, state, node? }
+  -- @treturn[1] table { order = id, item, count, state, node?, reason? }
   -- @treturn[2] nil
   -- @treturn[2] string why not
   function hub.order(item, count, output, by, visible, label)
-    if not hub.crafter_for(item, visible) then
+    local name = hub.crafter_for(item, visible)
+    if not name then
       return nil, "no node has a recipe for " .. (label or item)
     end
     local nodes = nil
@@ -349,9 +524,12 @@ function logistics_hub_craftnet.attach(hub, internal)
     hub.save_book(true)
     hub.craftnet_tick()
     local demand = book.demands[order.demand]
+    local working = nil
+    for _, batch in pairs(demand and demand.batches or {}) do
+      working = batch.node
+    end
     return { order = order.id, item = item, count = order.count,
-      state = demand and demand.state or order.state,
-      node = demand and demand.job and demand.job.node,
+      state = demand and demand.state or order.state, node = working or name,
       reason = demand and demand.reason }
   end
 
@@ -361,7 +539,7 @@ function logistics_hub_craftnet.attach(hub, internal)
     return book.list()
   end
 
-  --- Cancel an order or a refill; its running jobs stop on their nodes.
+  --- Cancel an order or a refill; its running batches stop on their nodes.
   -- @tparam number id
   -- @treturn[1] table { stopped }
   -- @treturn[2] nil
@@ -371,9 +549,11 @@ function logistics_hub_craftnet.attach(hub, internal)
     if not stop then
       return nil, err
     end
+    local now = logistics_hub.env.clock()
     for _, job in ipairs(stop) do
       local entry = hub.nodes[job.node]
       if entry and entry.proxy.craft_cancel then
+        stopping[job.tag] = now
         defer(function() entry.proxy.craft_cancel(job.item, job.tag) end)
       end
     end

@@ -1,5 +1,8 @@
 -- logistics-crafter service: runs crafting jobs on this logistics node's machines.
 --
+-- CraftNet: when its machines are free it asks the hub for work (claim) and runs the
+-- batches it gets, each a job tagged with its batch.
+--
 -- It talks to the logistics-node service on this computer directly, so watching the
 -- machines costs no network traffic. The controller asks for a craft when a watched
 -- item runs low (it sees this node's recipes in its reports); missing ingredients are
@@ -52,6 +55,54 @@ local function run(ctx)
   node.crafter = crafter
   ctx.provide("logistics.crafter", crafter)
 
+  -- CraftNet: when machines are free, ask for work instead of waiting to be sent it.
+  -- The hub is the controller (on this computer or over rednet) or, without one, this
+  -- node's own hub. An ask keeps its id when it is sent again after a lost answer, so it
+  -- never gets two sets of batches.
+  local asks = 0
+  local next_ask = 0
+  local function hub_here()
+    local controller = services.get("logistics.controller")
+    if controller then
+      return controller
+    end
+    local lone = services.get("logistics.hub")
+    return lone and lone.hub or nil
+  end
+  local function ask_for_work()
+    local free = crafter.free()
+    if next(free) == nil then
+      return logistics_crafter.CLAIM_SECONDS
+    end
+    asks = asks + 1
+    local args = { node = import("net").self_name(), ask = os.epoch("utc") .. ":" .. asks,
+      free = free }
+    local answer, err
+    local hub = hub_here()
+    if hub and hub.claim then
+      answer = hub.claim(args.node, args.ask, args.free)
+    elseif node.controller_id then
+      answer, err = rpc.call(node.controller_id, logistics_client.PROTOCOL, "claim", args,
+        { retries = 1, timeout = 10 })
+    else
+      return logistics_crafter.CLAIM_SECONDS
+    end
+    if not answer then
+      ctx.log.warn("asking for crafting work: %s", tostring(err))
+      return logistics_crafter.CLAIM_SECONDS
+    end
+    for _, batch in ipairs(answer.batches or {}) do
+      local started, start_error = crafter.start(batch.item, batch.count, batch.tag)
+      if not started then
+        ctx.log.warn("batch %s: %s", tostring(batch.tag), tostring(start_error))
+      end
+    end
+    if answer.batches then
+      return 1 -- more may be free: ask again soon
+    end
+    return math.max(2, math.min(30, tonumber(answer.wait) or logistics_crafter.CLAIM_SECONDS))
+  end
+
   local ok, err = pcall(function()
     while true do
       -- The node service restarted: start over with its new node (a restart of this
@@ -60,6 +111,10 @@ local function run(ctx)
         error("the logistics node restarted", 0)
       end
       crafter.tick()
+      if os.clock() >= next_ask then
+        -- A little jitter, so nodes woken together do not all ask at once.
+        next_ask = os.clock() + ask_for_work() + math.random() * 0.5
+      end
       sleep(1)
     end
   end)

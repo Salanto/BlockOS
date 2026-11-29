@@ -392,6 +392,31 @@ return function(t)
     t.eq(world.store[BRASS], 2, "both batches done in the time of one")
   end)
 
+  t.it("CraftNet: free runs are free stations; units show how busy they are", function()
+    local world = new_world({ [COPPER] = 5, [ZINC] = 5 })
+    local crafter = new_crafter(world, nil, { mixers = { { "basin" }, { "basin2" } } })
+    assert(crafter.set_recipe({ item = BRASS, retries = 2, steps = {
+      { kind = "supply", item = COPPER, count = 1, to = "@mixers" },
+      { kind = "wait", item = BRASS, count = 1, at = "@mixers", timeout = 10 },
+      { kind = "retrieve", from = "@mixers" },
+    } }))
+    t.eq(crafter.free()[BRASS].runs, 2, "two free stations")
+    t.eq(crafter.free()[BRASS].makes, 1)
+    t.eq(crafter.units()["@mixers"].slots, 2)
+    crafter.start(BRASS, 1, "7.1")
+    crafter.tick()
+    t.eq(crafter.units()["@mixers"].busy, 1)
+    t.eq(crafter.free()[BRASS].runs, 1, "one station is taken")
+    crafter.start(BRASS, 1, "8.1")
+    t.eq(#crafter.jobs, 2, "two tags, two jobs")
+    local summary = crafter.summary()
+    t.eq(summary.claims, true, "this crafter asks for work itself")
+    t.eq(summary.jobs[1].tag, "7.1")
+    assert(crafter.cancel(BRASS, "8.1"))
+    t.eq(#crafter.jobs, 1)
+    t.eq(crafter.jobs[1].tag, "7.1", "cancelling one tag leaves the other")
+  end)
+
   t.it("leftovers are cleared before a run, and a run counts what came out", function()
     local world = new_world({ [COPPER] = 5, [ZINC] = 5 })
     world.machines.basin[BRASS] = 7 -- left behind by a restart

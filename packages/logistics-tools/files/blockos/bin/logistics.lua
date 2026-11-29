@@ -36,6 +36,7 @@
 --   logistics orders                   CraftNet orders and refills, with why they wait
 --   logistics order <item> [count] [output]   order items (delivered to the output)
 --   logistics order cancel|resume <id>       stop an order, or resume a held one
+--   logistics capabilities             crafting machine slots per node and in total
 --   logistics rename <name> | --clear  on the controller: register as logistics-<name>
 --   --server <name>                    use the controller "logistics-<name>"
 local args = { ... }
@@ -65,6 +66,7 @@ local function print_usage()
   print("       logistics node forget|private <node> | side <side> | alone")
   print("       logistics craft [<item> [count]] | craft help")
   print("       logistics orders | order <item> [count] [output] | order cancel|resume <id>")
+  print("       logistics capabilities (or pools): crafting machines per node")
   print("       logistics rename <name> | rename --clear")
 end
 
@@ -583,6 +585,8 @@ elseif command == "craft" then
   import("logistics_craft_cli").run(options.words, function() return connect(options) end)
 elseif command == "order" or command == "orders" then
   import("logistics_craft_cli").orders(options.words, function() return connect(options) end)
+elseif command == "capabilities" or command == "pools" then
+  import("logistics_craft_cli").capabilities(function() return connect(options) end)
 elseif command == nil or REMOTE_COMMANDS[command] then
   local connection = connect(options)
   if not connection then

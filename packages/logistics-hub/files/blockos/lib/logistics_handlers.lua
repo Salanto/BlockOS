@@ -62,6 +62,12 @@ local ARGS = {
     output = { type = "string", optional = true, max = 96 },
   },
   order_id = { id = { type = "number", min = 1 } },
+  -- A crafting node asks for work: `free` [item] = { runs, makes } (logistics_hub_craftnet).
+  claim = {
+    node = { type = "string", max = 32 },
+    ask = { type = "string", max = 40 },
+    free = "table",
+  },
   -- A node's crafter asks for an ingredient it lacks, to go into one of its machines.
   supply = {
     node = { type = "string", max = 32 },
@@ -416,6 +422,27 @@ function logistics_handlers.new(hub)
     return hub.order_resume(math.floor(args.id))
   end))
 
+  --- Machine slots per node and in total (the capability map).
+  handlers.capabilities = user_op(function(_, _, visible)
+    return hub.capabilities(visible)
+  end)
+
+  -- A crafting node with free machines asks for work: a joined computer in a domain,
+  -- anyone without one. Asking again with the same `ask` returns the same answer.
+  handlers.claim = with_args(ARGS.claim, function(ctx, args)
+    local ok, err = rpc.require_computer_if_joined(ctx)
+    if not ok then
+      return nil, err
+    end
+    local free = {}
+    for item, offer in pairs(args.free) do
+      if type(item) == "string" and type(offer) == "table" and type(offer.runs) == "number" then
+        free[item] = { runs = offer.runs, makes = tonumber(offer.makes) or 1 }
+      end
+    end
+    return hub.claim(args.node, args.ask, free)
+  end)
+
   -- From a node's crafter: a joined computer in a domain, anyone without one.
   handlers.supply = with_args(ARGS.supply, function(ctx, args)
     local ok, err = rpc.require_computer_if_joined(ctx)
@@ -498,8 +525,17 @@ function logistics_handlers.new(hub)
         return nil, output_error
       end
     end
-    local result, request_error = hub.request(item, math.floor(args.count), output, visible,
-      near)
+    -- Items reserved for crafting batches (or held for an order) are not for taking.
+    local count = math.floor(args.count)
+    local free, reserved = hub.free_stock(item, visible)
+    if reserved > 0 and count > free then
+      if free < 1 then
+        return nil, string.format("all %s are reserved for crafting (%d)",
+          totals[item] and totals[item].label or item, reserved)
+      end
+      count = free
+    end
+    local result, request_error = hub.request(item, count, output, visible, near)
     if not result then
       return nil, request_error
     end

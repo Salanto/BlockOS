@@ -1,27 +1,33 @@
---- CraftNet's books: the orders players place and the demands that make them.
+--- CraftNet's books: the orders players place, the demands they make, and the batches
+-- machines are working on.
 --
 -- An order asks for a count of one item and may name an output chest. It makes one
--- counted demand: left = want - counted, where counted only goes up by what a node
--- reports as made. A watched item that runs low makes a level demand instead (one per
--- item): left = target - stock, worked out again every time, so refills never stack and
--- follow what players take by hand.
+-- counted demand. A watched item that runs low makes a level demand instead (one per
+-- item), worked out from the real stock every time, so refills never stack and follow
+-- what players take by hand.
 --
--- A demand is sent to a node as a job tagged "<demand>.<attempt>". The tag is new for
--- every attempt, so a finished job in a node's history can never be mistaken for the
--- current one. A demand whose jobs fail MAX_FAILS times in a row is held: nothing more
--- is sent until a player resumes it.
+-- Work goes out in batches. A batch is a job on one node, tagged "<demand>.<attempt>":
+-- the tag is new for every batch, so a finished job in a node's history can never be
+-- mistaken for a current one. Several batches of one demand can run at once on
+-- different nodes. Each batch reserves the ingredients it was given, and holds a lease
+-- that its node renews by reporting the job; a lease that runs out gives the work back.
 --
--- Ids never repeat: the caller saves the books right after an id is handed out
--- (`ids_changed`). Everything else is saved when convenient (`is_dirty`).
+--   counted demand  left = want - counted - (what open batches will still make)
+--   level demand    left = target - stock - (what open batches will still make)
 --
--- Pure: no peripherals, no network; the time comes from `now` (real milliseconds).
+-- counted only goes up by what nodes report as made. A demand whose batches fail
+-- MAX_FAILS times in a row is held until a player resumes it. Finished order items
+-- going to an output are held for that order, so nothing else takes them.
+--
+-- Ids never repeat: the caller saves right after an id is handed out (`ids_changed`).
+-- Pure: no peripherals, no network; real time comes from `now` (ms).
 -- @module craftnet_book
 
 local craftnet_book = {}
 
 --- At most this many open demands; a new order beyond it is refused with the reason.
 craftnet_book.MAX_OPEN = 200
---- Failed jobs in a row before a demand is held.
+--- Failed batches in a row before a demand is held.
 craftnet_book.MAX_FAILS = 3
 --- Finished orders kept for the list, newest first.
 craftnet_book.KEEP_DONE = 20
@@ -44,13 +50,20 @@ local function copy(value)
   return result
 end
 
---- Split a job tag into its demand id and attempt.
+--- Split a batch tag into its demand id and attempt.
 -- @tparam string tag e.g. "41.2"
 -- @treturn number|nil demand id
 -- @treturn number|nil attempt
 function craftnet_book.parse_tag(tag)
   local demand, attempt = tostring(tag):match("^(%d+)%.(%d+)$")
   return tonumber(demand), tonumber(attempt)
+end
+
+--- What a batch will still add: what it was asked for minus what it made so far.
+-- @tparam table batch
+-- @treturn number
+function craftnet_book.still_to_make(batch)
+  return math.max(0, (batch.count or 0) - (batch.made or 0))
 end
 
 --- Create the books.
@@ -62,7 +75,7 @@ function craftnet_book.new(options)
   local book = {
     next_id = 1,
     orders = {},  -- [id] = order
-    demands = {}, -- [id] = demand
+    demands = {}, -- [id] = demand, with batches = { [tag] = batch }
     levels = {},  -- [item] = demand id of its level demand
     is_dirty = false,
     ids_changed = false,
@@ -90,6 +103,15 @@ function craftnet_book.new(options)
     return count
   end
 
+  local function new_demand(fields)
+    fields.id = new_id()
+    fields.state, fields.fails, fields.attempts = "open", 0, 0
+    fields.batches = {}
+    fields.created = now()
+    book.demands[fields.id] = fields
+    return fields
+  end
+
   ---------------------------------------------------------------------------
   -- Making demands
   ---------------------------------------------------------------------------
@@ -114,12 +136,10 @@ function craftnet_book.new(options)
     local order = { id = new_id(), item = fields.item, label = fields.label, count = count,
       output = copy(fields.output), by = fields.by, nodes = copy(fields.nodes),
       priority = "player", state = "open", created = now() }
-    local demand = { id = new_id(), item = fields.item, label = fields.label, want = count,
-      counted = 0, order = order.id, priority = "player", nodes = copy(fields.nodes),
-      state = "open", fails = 0, attempts = 0, created = order.created }
+    local demand = new_demand({ item = fields.item, label = fields.label, want = count,
+      counted = 0, order = order.id, priority = "player", nodes = copy(fields.nodes) })
     order.demand = demand.id
     book.orders[order.id] = order
-    book.demands[demand.id] = demand
     return order, demand
   end
 
@@ -137,19 +157,17 @@ function craftnet_book.new(options)
       end
       return demand
     end
-    demand = { id = new_id(), item = item, label = label, target = target,
-      priority = "refill", state = "open", fails = 0, attempts = 0, created = now() }
-    book.demands[demand.id] = demand
+    demand = new_demand({ item = item, label = label, target = target, priority = "refill" })
     book.levels[item] = demand.id
     return demand
   end
 
-  --- The item is stocked again: drop its level demand, unless a job is still running
-  -- (it finishes first) or it is held (a player should see that).
+  --- The item is stocked again: drop its level demand, unless batches still run (they
+  -- finish first) or it is held (a player should see that).
   -- @tparam string item
   function book.drop_level(item)
     local demand = book.demands[book.levels[item] or -1]
-    if demand and not demand.job and demand.state ~= "held" then
+    if demand and next(demand.batches) == nil and demand.state ~= "held" then
       book.demands[demand.id] = nil
       book.levels[item] = nil
       changed()
@@ -160,24 +178,50 @@ function craftnet_book.new(options)
   -- Reading
   ---------------------------------------------------------------------------
 
-  --- How many are still wanted.
+  --- What the demand's open batches will still make.
   -- @tparam table demand
-  -- @tparam number stock How many are in storage now (only level demands use it).
+  -- @treturn number
+  function book.in_work(demand)
+    local total = 0
+    for _, batch in pairs(demand.batches) do
+      total = total + craftnet_book.still_to_make(batch)
+    end
+    return total
+  end
+
+  --- Made so far, including what open batches made already.
+  -- @tparam table demand
+  -- @treturn number
+  function book.made(demand)
+    local total = demand.counted or 0
+    for _, batch in pairs(demand.batches) do
+      total = total + (batch.made or 0)
+    end
+    if demand.want then
+      return math.min(demand.want, total)
+    end
+    return total
+  end
+
+  --- How many are still wanted beyond what is being made.
+  -- @tparam table demand
+  -- @tparam number stock How many are free in storage now (level demands use it).
   -- @treturn number
   function book.left(demand, stock)
     if demand.target then
-      return math.max(0, demand.target - (stock or 0))
+      return math.max(0, demand.target - (stock or 0) - book.in_work(demand))
     end
-    return math.max(0, demand.want - demand.counted)
+    return math.max(0, demand.want - book.made(demand) - book.in_work(demand))
   end
 
   --- Demands that may get work, most urgent first: player orders before refills,
   -- then oldest first.
+  -- @tparam[opt] string item Only demands for this item.
   -- @treturn {table...}
-  function book.open()
+  function book.open(item)
     local list = {}
     for _, demand in pairs(book.demands) do
-      if OPEN_STATES[demand.state] then
+      if OPEN_STATES[demand.state] and (item == nil or demand.item == item) then
         list[#list + 1] = demand
       end
     end
@@ -192,57 +236,88 @@ function craftnet_book.new(options)
     return list
   end
 
-  --- The demand a job tag belongs to, if that tag is its current job.
+  --- The demand and batch a tag belongs to, if that batch is open.
   -- @tparam string tag
   -- @treturn table|nil demand
-  -- @treturn boolean whether the tag names a demand at all (known but old: false job)
+  -- @treturn table|nil batch
+  -- @treturn boolean whether the tag's demand exists at all
   function book.by_tag(tag)
     local id = craftnet_book.parse_tag(tag)
     local demand = id and book.demands[id]
-    if demand and demand.job and demand.job.tag == tag then
-      return demand, true
+    if demand and demand.batches[tag] then
+      return demand, demand.batches[tag], true
     end
-    return nil, demand ~= nil
+    return nil, nil, demand ~= nil
+  end
+
+  --- Every ingredient reserved by open batches: [item] = count.
+  -- @treturn table
+  function book.reserved()
+    local totals = {}
+    for _, demand in pairs(book.demands) do
+      for _, batch in pairs(demand.batches) do
+        for item, count in pairs(batch.reserved or {}) do
+          totals[item] = (totals[item] or 0) + count
+        end
+      end
+    end
+    return totals
+  end
+
+  --- Items held for orders on their way to the output: [item] = count.
+  -- @treturn table
+  function book.held()
+    local totals = {}
+    for _, order in pairs(book.orders) do
+      if order.state == "delivering" then
+        totals[order.item] = (totals[order.item] or 0) + order.count
+      end
+    end
+    return totals
   end
 
   ---------------------------------------------------------------------------
-  -- Jobs
+  -- Batches
   ---------------------------------------------------------------------------
 
-  --- A job for the demand goes to a node.
+  --- A batch of the demand goes to a node.
   -- @tparam table demand
   -- @tparam string node
-  -- @tparam number count
-  -- @treturn string the job's tag
-  function book.start_job(demand, node, count)
+  -- @tparam number count How many it should make.
+  -- @tparam[opt] table extra { reserved = { [item] = n }, lease_until, unit, pushed }
+  -- @treturn string the batch's tag
+  -- @treturn table the batch
+  function book.start_batch(demand, node, count, extra)
+    extra = extra or {}
     demand.attempts = (demand.attempts or 0) + 1
     local tag = demand.id .. "." .. demand.attempts
-    demand.job = { node = node, tag = tag, count = count, base = demand.counted }
+    local batch = { node = node, count = count, made = 0, reserved = copy(extra.reserved),
+      lease_until = extra.lease_until, unit = extra.unit, pushed = extra.pushed,
+      started = now() }
+    demand.batches[tag] = batch
     demand.state, demand.reason = "open", nil
     changed()
-    return tag
+    return tag, batch
   end
 
-  --- A level demand takes over a job the node already runs for its item (one started
-  -- before CraftNet, without a tag), so it is not asked twice.
+  --- A level demand takes over a job its node already runs for the item without a tag
+  -- (started before CraftNet), so the node is not asked twice.
   -- @tparam table demand
   -- @tparam string node
-  function book.adopt_job(demand, node)
-    demand.job = { node = node, untagged = true }
+  function book.adopt(demand, node)
+    demand.batches["untagged:" .. node] = { node = node, untagged = true, count = 0, made = 0 }
     changed()
   end
 
-  --- How far the current job is.
+  --- How far a batch is.
   -- @tparam table demand
+  -- @tparam string tag
   -- @tparam number made
-  function book.job_progress(demand, made)
-    local job = demand.job
-    if not (job and demand.want) then
-      return
-    end
-    local counted = math.min(demand.want, (job.base or 0) + math.max(0, made or 0))
-    if counted ~= demand.counted then
-      demand.counted = counted
+  function book.progress(demand, tag, made)
+    local batch = demand.batches[tag]
+    made = math.max(0, made or 0)
+    if batch and batch.made ~= made then
+      batch.made = made
       changed()
     end
   end
@@ -254,25 +329,33 @@ function craftnet_book.new(options)
       return
     end
     order.state = order.output and "delivering" or "done"
-    order.finished = order.output and nil or now()
+    order.finished = (not order.output) and now() or nil
   end
 
-  --- The current job ended on the node.
+  --- A batch ended on its node.
   -- @tparam table demand
+  -- @tparam string tag
   -- @tparam string state "done", "failed" or "cancelled"
   -- @tparam[opt] number made How many it made in the end.
   -- @tparam[opt] string note Why it failed.
   -- @treturn string|nil "done", "held" or nil: what became of the demand
-  function book.end_job(demand, state, made, note)
-    book.job_progress(demand, made)
-    demand.job = nil
+  function book.end_batch(demand, tag, state, made, note)
+    local batch = demand.batches[tag]
+    if not batch then
+      return nil
+    end
+    demand.batches[tag] = nil
+    demand.counted = (demand.counted or 0) + math.max(0, made or batch.made or 0)
+    if demand.want then
+      demand.counted = math.min(demand.want, demand.counted)
+    end
     changed()
     if state == "failed" then
       demand.fails = (demand.fails or 0) + 1
-      demand.reason = note or "the job failed"
+      demand.reason = note or "the batch failed"
       if demand.fails >= craftnet_book.MAX_FAILS then
         demand.state = "held"
-        demand.reason = "held after " .. demand.fails .. " failed jobs: "
+        demand.reason = "held after " .. demand.fails .. " failed batches: "
           .. tostring(note or "?")
         return "held"
       end
@@ -287,12 +370,20 @@ function craftnet_book.new(options)
     return nil
   end
 
-  --- The node never showed the job (lost message, node gone): forget it, so the next
-  -- round sends it again.
+  --- A batch nobody reports any more (lease ran out, lost message): forget it. What
+  -- it made is kept; the rest becomes wanted again.
   -- @tparam table demand
+  -- @tparam string tag
   -- @tparam[opt] string reason
-  function book.lose_job(demand, reason)
-    demand.job = nil
+  function book.lose_batch(demand, tag, reason)
+    local batch = demand.batches[tag]
+    if not batch then
+      return
+    end
+    demand.batches[tag] = nil
+    if demand.want then
+      demand.counted = math.min(demand.want, (demand.counted or 0) + (batch.made or 0))
+    end
     demand.reason = reason
     changed()
   end
@@ -303,6 +394,15 @@ function craftnet_book.new(options)
   function book.block(demand, reason)
     if demand.state ~= "blocked" or demand.reason ~= reason then
       demand.state, demand.reason = "blocked", reason
+      changed()
+    end
+  end
+
+  --- Work may go out again (the reason it waited is gone).
+  -- @tparam table demand
+  function book.unblock(demand)
+    if demand.state == "blocked" then
+      demand.state, demand.reason = "open", nil
       changed()
     end
   end
@@ -324,10 +424,10 @@ function craftnet_book.new(options)
     return nil, nil
   end
 
-  --- Cancel an order (or a refill). Running jobs are returned so the caller can stop
+  --- Cancel an order (or a refill). Open batches are returned so the caller can stop
   -- them on their nodes.
   -- @tparam number id
-  -- @treturn[1] {table...} jobs to stop: { node, item, tag }
+  -- @treturn[1] {table...} batches to stop: { node, item, tag }
   -- @treturn[2] nil
   -- @treturn[2] string why not
   function book.cancel(id)
@@ -340,10 +440,12 @@ function craftnet_book.new(options)
     end
     local stop = {}
     for _, demand in ipairs(demands) do
-      if demand.job and demand.job.tag then
-        stop[#stop + 1] = { node = demand.job.node, item = demand.item, tag = demand.job.tag }
+      for tag, batch in pairs(demand.batches) do
+        if not batch.untagged then
+          stop[#stop + 1] = { node = batch.node, item = demand.item, tag = tag }
+        end
       end
-      demand.job = nil
+      demand.batches = {}
       demand.state = "cancelled"
       if demand.target then
         book.demands[demand.id] = nil
@@ -381,7 +483,7 @@ function craftnet_book.new(options)
     return true
   end
 
-  --- The order's items reached its output (or could not).
+  --- The order's items reached its output (or could not yet).
   -- @tparam table order
   -- @tparam boolean ok
   -- @tparam[opt] string note
@@ -395,26 +497,39 @@ function craftnet_book.new(options)
   end
 
   --- Orders and refills for the list, newest first.
-  -- @treturn {table...} { id, item, label, count, made, state, reason, by, node, refill? }
+  -- @treturn {table...} { id, item, label, count, made, state, reason, by, nodes, refill? }
   function book.list()
     local rows = {}
-    for _, order in pairs(book.orders) do
-      local demand = book.demands[order.demand] or {}
-      local state = order.state
-      if state == "open" then
-        state = demand.state or "open"
+    local function nodes_of(demand)
+      local names, seen = {}, {}
+      for _, batch in pairs(demand and demand.batches or {}) do
+        if not seen[batch.node] then
+          seen[batch.node] = true
+          names[#names + 1] = batch.node
+        end
       end
+      table.sort(names)
+      return names
+    end
+    for _, order in pairs(book.orders) do
+      local demand = book.demands[order.demand]
+      local state = order.state
+      if state == "open" and demand then
+        state = demand.state
+      end
+      local nodes = nodes_of(demand)
       rows[#rows + 1] = { id = order.id, item = order.item, label = order.label,
-        count = order.count, made = demand.counted or 0, state = state,
-        reason = order.reason or demand.reason, by = order.by,
-        node = demand.job and demand.job.node, created = order.created }
+        count = order.count, made = demand and book.made(demand) or order.count,
+        state = state, reason = order.reason or (demand and demand.reason), by = order.by,
+        nodes = nodes, node = nodes[1], created = order.created }
     end
     for item, id in pairs(book.levels) do
       local demand = book.demands[id]
       if demand then
+        local nodes = nodes_of(demand)
         rows[#rows + 1] = { id = id, item = item, label = demand.label, count = demand.target,
-          state = demand.state, reason = demand.reason, refill = true,
-          node = demand.job and demand.job.node, created = demand.created }
+          state = demand.state, reason = demand.reason, refill = true, nodes = nodes,
+          node = nodes[1], created = demand.created }
       end
     end
     table.sort(rows, function(a, b) return a.id > b.id end)
@@ -457,7 +572,11 @@ function craftnet_book.new(options)
     book.is_dirty, book.ids_changed = false, false
   end
 
-  --- Take over a saved state (from book.state), checking its shape.
+  -- Timers of an old run mean nothing after a restart: they are the hub's clock.
+  local RUNTIME = { "asked_at", "is_delivering", "sent_at", "seen" }
+
+  --- Take over a saved state (from book.state), checking its shape. Leases restart:
+  -- `lease_until` is cleared and the hub gives every batch a fresh lease.
   -- @tparam table|nil state
   function book.restore(state)
     if type(state) ~= "table" then
@@ -470,10 +589,14 @@ function craftnet_book.new(options)
       for id, entry in pairs(type(state[kind]) == "table" and state[kind] or {}) do
         if type(id) == "number" and type(entry) == "table" and type(entry.item) == "string" then
           local kept = copy(entry)
-          -- Timers of the old run mean nothing now; a delivery cut short starts over.
-          kept.asked_at, kept.is_delivering = nil, nil
-          if type(kept.job) == "table" then
-            kept.job.sent_at = nil
+          for _, key in ipairs(RUNTIME) do
+            kept[key] = nil
+          end
+          if kind == "demands" then
+            kept.batches = type(kept.batches) == "table" and kept.batches or {}
+            for _, batch in pairs(kept.batches) do
+              batch.lease_until, batch.seen = nil, nil
+            end
           end
           book[kind][id] = kept
           book.next_id = math.max(book.next_id, id + 1)

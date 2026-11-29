@@ -33,6 +33,10 @@ logistics_crafter.INGREDIENT_WAIT = 120
 logistics_crafter.MAX_RUNS = 64
 logistics_crafter.MAX_JOBS = 8
 logistics_crafter.HISTORY = 5
+--- Seconds between asks for work when there was nothing (the hub may say otherwise).
+logistics_crafter.CLAIM_SECONDS = 5
+--- Most runs of one recipe offered in one claim.
+logistics_crafter.MAX_FREE_RUNS = 16
 --- Teaching ends by itself after this long (a forgotten teach would stop all jobs).
 logistics_crafter.TEACH_SECONDS = 600
 --- Seconds between sending scrap found in storage to the recycler.
@@ -129,6 +133,33 @@ function logistics_crafter.new(options)
     return options.save()
   end
 
+  --- Machine units for the capability map: each group is a unit with one slot per
+  -- station; a plain machine block used by a recipe is a unit with one slot.
+  -- @treturn table [unit] = { slots, busy }
+  function crafter.units()
+    local units = {}
+    for name, stations in pairs(groups) do
+      local busy = 0
+      for _, station in ipairs(stations) do
+        for _, block in ipairs(station) do
+          if crafter.claims[block] then
+            busy = busy + 1
+            break
+          end
+        end
+      end
+      units["@" .. name] = { slots = #stations, busy = busy }
+    end
+    for _, recipe in pairs(recipes) do
+      for _, ref in ipairs(recipe.is_ready and logistics_recipes.blocks(recipe) or {}) do
+        if not logistics_crafter.group_ref(ref) then
+          units[ref] = { slots = 1, busy = crafter.claims[ref] and 1 or 0 }
+        end
+      end
+    end
+    return units
+  end
+
   --- What the controller learns from each report.
   function crafter.summary()
     local list, needs = {}, {}
@@ -148,7 +179,10 @@ function logistics_crafter.new(options)
       jobs[#jobs + 1] = job
     end
     -- needs: what one run takes, so the controller only asks when it can be made.
-    return { recipes = list, needs = needs, jobs = jobs }
+    -- claims: this crafter asks for work itself (CraftNet), so it is never pushed jobs;
+    -- units: its machines and how busy they are (the capability map).
+    return { recipes = list, needs = needs, jobs = jobs, claims = true,
+      units = crafter.units() }
   end
 
   ---------------------------------------------------------------------------
@@ -165,8 +199,9 @@ function logistics_crafter.new(options)
 
   -- Pick blocks for a new run of a recipe: plain blocks must be free; each group
   -- reference gets a free station. Returns the binding and the block list, or nil.
-  local function bind(recipe)
-    local binding, blocks, taken = {}, {}, {}
+  local function bind(recipe, taken)
+    local binding, blocks = {}, {}
+    taken = taken or {}
     local function take(block)
       if crafter.claims[block] or taken[block] then
         return false
@@ -203,6 +238,34 @@ function logistics_crafter.new(options)
       end
     end
     return binding, blocks
+  end
+
+  --- What could start right now: for each ready recipe, how many runs its free machines
+  -- take at once (at most MAX_FREE_RUNS). Nothing while teaching, while a job waits for
+  -- machines (it goes first) or when the job list is full.
+  -- @treturn table [item] = { runs, makes }
+  function crafter.free()
+    local free = {}
+    if crafter.teaching or #crafter.jobs >= logistics_crafter.MAX_JOBS then
+      return free
+    end
+    for _, job in ipairs(crafter.jobs) do
+      if job.state == "queued" then
+        return free
+      end
+    end
+    for item, recipe in pairs(recipes) do
+      if recipe.is_ready then
+        local taken, runs = {}, 0
+        while runs < logistics_crafter.MAX_FREE_RUNS and bind(recipe, taken) do
+          runs = runs + 1
+        end
+        if runs > 0 then
+          free[item] = { runs = runs, makes = recipe.makes or 1 }
+        end
+      end
+    end
+    return free
   end
 
   -- The block a step's reference means in this run.
