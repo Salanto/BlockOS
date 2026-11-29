@@ -227,8 +227,12 @@ function logistics_node.new(options)
       if not skip_ports and node.deposit and not node.has_storage() then
         -- An access point keeps nothing: everything from its inputs goes into the network.
         away = function() return true end
-      elseif not skip_ports and next(node.away_filters) and node.deposit then
-        away = function(key) return logistics.filter_accepts(node.away_filters, key) end
+      elseif not skip_ports and node.deposit then
+        -- Filters elsewhere send inputs there; with none, nothing is sent away, but items
+        -- in the port that no chest here takes still go on (see sort_inputs).
+        away = function(key)
+          return next(node.away_filters) ~= nil and logistics.filter_accepts(node.away_filters, key)
+        end
       end
       local _, sort_failures, sent = node.lock.exclusive(logistics_sorting.sort_inputs,
         inventories, record_move, skip_ports, away)

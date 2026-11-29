@@ -786,6 +786,11 @@ return function(t)
     t.eq(hub.home_for("other", "minecraft:dirt"), "node01", "no filter: the fullest")
     t.eq(table.concat(hub.filters_elsewhere("node01"), ","), IRON, "what node01 sends away")
     t.eq(#hub.filters_elsewhere("storage-color"), 0, "nothing for the node with the filter")
+    -- A node of only filtered chests is never home for other items, even first by name.
+    report("a-dyes", 0, { { handle = "chest_2", role = "storage",
+      filter = { "minecraft:pink_dye" } } })
+    t.eq(hub.home_for("terminal", "minecraft:cobblestone"), "node01",
+      "not a-dyes: none of its chests takes cobblestone")
   end)
   t.it("tidy: plain chests into filtered ones, and stock to the node with the filter",
     function()

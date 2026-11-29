@@ -155,11 +155,12 @@ end
 --   takes it: from an input it goes into the port instead (see sort_slot)
 -- @treturn number Moves made.
 -- @treturn {table...} failures: { handle, error }, for the log
--- @treturn table [item] = count put into the port for other nodes
+-- @treturn table [item] = count put into the port for other nodes, and what the port
+--   holds that no chest here takes (only with `away`: the node can send items on)
 function logistics_sorting.sort_inputs(inventories, on_move, skip_ports, away)
   local moves = 0
   local failures = {}
-  local options = { away = away, sent = {} }
+  local options = { away = away, sent = {}, homeless = away and {} or nil }
   for _, input in ipairs(inventories) do
     -- A port with items just sent away this round waits: the controller carries them off
     -- right after (or, if it cannot, the next round sorts them here).
@@ -174,8 +175,19 @@ function logistics_sorting.sort_inputs(inventories, on_move, skip_ports, away)
           if moves >= logistics_sorting.MAX_MOVES then
             return moves, failures, options.sent
           end
-          local made, err = sort_slot(inventories, input, slot, stack,
-            logistics_sorting.MAX_MOVES - moves, on_move, options)
+          local key = logistics.item_key(stack)
+          -- Something in the port no chest here takes (a filtered node got it): it goes on
+          -- to a node that can store it (send_homeless), instead of waiting forever.
+          local is_homeless = input.role == "port" and options.homeless
+            and #storage_targets(inventories, input.source, key, "store") == 0
+          if is_homeless then
+            options.homeless[key] = (options.homeless[key] or 0) + stack.count
+          end
+          local made, err = 0, nil
+          if not is_homeless then
+            made, err = sort_slot(inventories, input, slot, stack,
+              logistics_sorting.MAX_MOVES - moves, on_move, options)
+          end
           moves = moves + made
           if err then
             failures[#failures + 1] = { handle = tostring(input.handle), error = err }
@@ -184,6 +196,10 @@ function logistics_sorting.sort_inputs(inventories, on_move, skip_ports, away)
         end
       end
     end
+  end
+  -- Port items no chest here takes go along with what was sent away.
+  for key, count in pairs(options.homeless or {}) do
+    options.sent[key] = (options.sent[key] or 0) + count
   end
   return moves, failures, options.sent
 end

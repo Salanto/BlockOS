@@ -452,4 +452,23 @@ return function(t)
     t.eq(count_in(chests.port, "cobblestone"), 2)
     t.eq(count_in(chests.pickup, "cobblestone"), 1)
   end)
+  t.it("items in the port that no chest here takes go on to another node", function()
+    local import = t.fresh_import()
+    local chests = {
+      storage_dye = { size = 4, slots = {} },
+      port = { size = 4, slots = { [1] = { name = "cobblestone", count = 7 } } },
+    }
+    local inventory = import("storage_sources/inventory")
+    inventory.peripheral = fake_network(chests)
+    local logistics = import("logistics")
+    local config = logistics.normalise_node({})
+    logistics.set_storage(config, "port", "port")
+    local _, _, _, inventories = import("logistics_sources").read_all({ inventory },
+      function(handle) return logistics.role_of(config, handle) end)
+    with_rules(inventories, { storage_dye = { filter = { "pink_dye" } } })
+    local _, _, sent = import("logistics_sorting").sort_inputs(inventories, nil, false,
+      function() return false end)
+    t.eq(sent.cobblestone, 7, "sent on: only a pink dye chest here")
+    t.eq(count_in(chests.port, "cobblestone"), 7, "it waits in the port for the crossing")
+  end)
 end

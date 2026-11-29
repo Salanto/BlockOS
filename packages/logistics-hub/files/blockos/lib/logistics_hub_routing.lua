@@ -385,10 +385,24 @@ function logistics_hub_routing.attach(hub, internal)
   -- @tparam string from The node they come from.
   -- @tparam string item
   -- @treturn string|nil
+  -- Can a node store the item at all: a plain storage chest, or a filtered one that takes
+  -- it? (A node of only filtered chests for other items cannot.)
+  local function can_store(name, item)
+    for _, block in ipairs(hub.nodes[name].report.blocks or {}) do
+      if block.role == "storage" and not block.hold and not block.twin_of then
+        local filter = block.filter
+        if type(filter) ~= "table" or #filter == 0 or logistics.filter_accepts(filter, item) then
+          return true
+        end
+      end
+    end
+    return false
+  end
+
   function hub.home_for(from, item)
     local best, best_count = nil, -1
     for _, name in ipairs(live_names()) do
-      if name ~= from and stores(name) then
+      if name ~= from and stores(name) and can_store(name, item) then
         local count = stored_on(name, item)
         if filters_for(name, item) then
           count = math.huge -- a filtered chest for it always wins
