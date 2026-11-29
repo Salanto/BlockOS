@@ -5,6 +5,9 @@
 --   gps-host set auto         take them from the other GPS hosts (for the fifth and later)
 --   gps-host clear            stop hosting
 --
+-- Every host checks itself every 10 minutes against the others and warns (a notice, an
+-- alert in a domain) when they place it somewhere else than its setting.
+--
 -- Four hosts, not all at the same height, give every computer with a wireless or ender
 -- modem its position (`gps locate`).
 
@@ -41,6 +44,16 @@ local function show_status()
     ui.print(state.problem, "warn")
   else
     ui.field("Answered", tostring(state.served) .. " request(s) since boot", nil, 9)
+  end
+  -- The self-check: where the other hosts place this computer.
+  if state.check == "ok" then
+    ui.field("Check", "the other hosts agree", nil, 9)
+  elseif state.check == "off" then
+    ui.print(gps_host.off_text(pos, state.located, state.gap), "warn")
+  elseif state.check == "unchecked" then
+    ui.field("Check", "not possible yet (needs 3 other hosts in range)", nil, 9)
+  elseif pos and not state.problem then
+    ui.field("Check", "the first one runs within a minute of starting", nil, 9)
   end
   if not pos then
     ui.print("Set it: gps-host set <x> <y> <z>", "dim")

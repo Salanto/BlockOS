@@ -517,6 +517,10 @@ gps-host`) and give it that computer's own coordinates: look at the computer, re
 like any other computer; until it has a position and a wireless modem it shows a notice.
 `gps-host` alone shows its position and how many requests it answered; `gps locate` on any
 computer tests the cluster. Keep the hosts in a loaded chunk.
+Every host checks itself every 10 minutes: it locates itself with the other hosts and warns
+(a notice, and an alert in a domain) when they place it somewhere else than its setting, so a
+moved host or a typo is caught before it makes every reading wrong. It needs three other
+hosts in range to check.
 
 **Double chests.** A double chest with a modem on each half shows up as two inventories
 holding the same slots. The node finds such pairs (same size, same contents), checks once

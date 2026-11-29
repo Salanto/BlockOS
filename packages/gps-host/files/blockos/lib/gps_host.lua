@@ -23,6 +23,38 @@ import("config").define(gps_host.SETTING, {
   type = "string",
 })
 
+--- Seconds between self-checks (the first comes after a random part of this, so hosts
+-- started together do not all check at once).
+gps_host.CHECK_SECONDS = 600
+--- How far (blocks) the other hosts may place this one from its setting before it warns.
+gps_host.CHECK_TOLERANCE = 1.5
+
+--- Compare this host's setting with where the other hosts place it.
+-- @tparam table set { x, y, z } from the setting
+-- @tparam[opt] table located { x, y, z } from gps.locate (nil: too few other hosts)
+-- @treturn string state: "ok", "unchecked" or "off"
+-- @treturn[opt] number how far off (blocks), when it could check
+function gps_host.check(set, located)
+  if not located then
+    return "unchecked"
+  end
+  local dx, dy, dz = located.x - set.x, located.y - set.y, located.z - set.z
+  local gap = math.sqrt(dx * dx + dy * dy + dz * dz)
+  return gap <= gps_host.CHECK_TOLERANCE and "ok" or "off", gap
+end
+
+--- The notice for a host the others place elsewhere.
+-- @tparam table set
+-- @tparam table located
+-- @tparam number gap
+-- @treturn string
+function gps_host.off_text(set, located, gap)
+  return string.format("GPS check: set to %s, but the other hosts place this computer at"
+    .. " %d %d %d (%.1f blocks off). Moved or mistyped? If several hosts say this, fix the one"
+    .. " that is off the most.", gps_host.format(set), math.floor(located.x + 0.5),
+    math.floor(located.y + 0.5), math.floor(located.z + 0.5), gap)
+end
+
 --- Read a position typed by a person: "x y z" or "x, y, z".
 -- @tparam string text
 -- @treturn[1] table { x, y, z }
