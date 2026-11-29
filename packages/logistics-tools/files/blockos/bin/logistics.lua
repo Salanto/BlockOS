@@ -422,7 +422,8 @@ end
 -- Managed mode: a role for one node, so it can be kept to some players.
 local function make_private(node)
   local found, roles = pcall(import, "roles")
-  if not found or not import("domain").is_joined() then
+  local has_domain, domain = pcall(import, "domain")
+  if not found or not has_domain or not domain.is_joined() then
     return fail("Private nodes need a domain (everything is open without one).")
   end
   local role = logistics.NODE_ROLE_PREFIX .. node

@@ -65,7 +65,11 @@ end
 
 -- Logged in, and (in managed mode) holding the turtle-drivers role.
 local function default_allows(ctx)
-  return import("roles").allows(ctx, turtle_remote.ROLE)
+  local found, roles = pcall(import, "roles")
+  if not found then
+    return nil, "driving a turtle needs a domain"
+  end
+  return roles.allows(ctx, turtle_remote.ROLE)
 end
 
 --- Build the handler table.

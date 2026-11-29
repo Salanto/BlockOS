@@ -447,8 +447,18 @@ local function block_named(query)
   return logistics.find_storage(node.config, handles, query)
 end
 
+-- A module of logistics-crafter: only on a node where the crafter runs (the commands that
+-- need it are reached through the local crafter, so it is installed there).
+local function crafter_lib(name)
+  local found, module = pcall(import, name)
+  if not found then
+    error("logistics-crafter is not installed on this computer", 0)
+  end
+  return module
+end
+
 local function show_recipe(recipe)
-  local recipes = import("logistics_recipes")
+  local recipes = crafter_lib("logistics_recipes")
   ui.title("Recipe: " .. recipe.item)
   ui.field("Makes", tostring(recipe.makes), nil, 8)
   ui.field("Retries", tostring(recipe.retries), nil, 8)
@@ -703,7 +713,7 @@ local function run_local(words)
     if crafter.recipe(item or "") then
       return fail("There is a recipe for " .. item .. " already.")
     end
-    local recipes = import("logistics_recipes")
+    local recipes = crafter_lib("logistics_recipes")
     local saved, new_error = crafter.set_recipe(recipes.new(item or ""))
     if not saved then
       return fail(new_error)
@@ -784,7 +794,7 @@ local function scan_cells(crafter)
   for _, def in pairs(crafter.cells) do
     used[def.inbox or ""], used[def.outbox] = true, true
   end
-  local recipes_module = import("logistics_recipes")
+  local recipes_module = crafter_lib("logistics_recipes")
   for _, item in ipairs(crafter.summary().recipes) do
     for _, block in ipairs(recipes_module.blocks(crafter.recipe(item))) do
       used[block] = true
@@ -858,7 +868,7 @@ local function teach_cell(crafter, name)
   ui.print(string.format("Learned: %d %s in %s (about %d s).", makes, item, name,
     math.floor(took)), "ok")
   -- Recipe families: one colour taught, the other fifteen offered.
-  local cells_module = import("logistics_cells")
+  local cells_module = crafter_lib("logistics_cells")
   local colour = cells_module.colour_of(recipe)
   if colour then
     write("Same recipe for the other 15 colours? (y/n) ")
