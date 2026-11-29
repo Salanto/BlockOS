@@ -21,6 +21,7 @@ local function print_usage()
   print("       domain computer roles | role <name> <package...> | role-del <name>")
   print("       domain computer setting <role> <key> [value] | assign <host> [role...]")
   print("       domain computer only <role> on|off   keep only the roles' packages")
+  print("       domain computer autologin <computer> <user> | off   log in by itself")
   print("       domain dns list | dns add <type> <host> [protocol] | dns del <type>")
 end
 
@@ -169,6 +170,12 @@ local function computer_role_command(action, words)
       and ("Computers with " .. role.name .. " now remove packages their roles do not list"
         .. " ('domain update --plan' there shows what).")
       or ("Computers with " .. role.name .. " keep packages their roles do not list."))
+  elseif action == "autologin" and words[3] and words[4] then
+    local user = words[4] ~= "off" and words[4] or nil
+    call("computer_autologin", { hostname = words[3], user = user }, user
+      and (words[3] .. " logs " .. user .. " in by itself at its next boot (no password"
+        .. " is stored).")
+      or (words[3] .. " no longer logs anyone in by itself."))
   elseif action == "assign" and words[3] then
     call("computer_assign", { hostname = words[3], roles = { table.unpack(words, 4) } },
       words[3] .. " applies its roles within 30 minutes ('domain update' there does it now).")

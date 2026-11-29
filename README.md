@@ -458,6 +458,13 @@ group. Blocks you set to `ignore` yourself stay ignored. It cannot see recipes (
 use the library) or cells. For furnaces, blast furnaces and smokers it knows the slots, so a
 taught recipe puts fuel in the fuel slot and the rest in the input slot.
 
+**Terminals nobody logs into (domain autologin).** A domain admin can let a computer log one
+domain user in by itself at boot: `domain computer autologin <computer> <user>` (or `a` in
+`dsa`'s Computers tab). The computer asks the controller with its own computer token; no
+password is stored anywhere, the session renews itself, and `domain computer autologin
+<computer> off`, disabling the user or removing the computer stops it at once. Local accounts
+still work the old way (`blockos autologin <user>`).
+
 **Access points (a terminal's chests).** A computer far from storage, with an input and an
 output chest next to it: install `logistics-node` there and put the two chests and a port
 on its own chest cable; the port's second modem goes on logi01's main cable. With no storage

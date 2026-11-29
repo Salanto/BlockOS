@@ -57,6 +57,20 @@ function dc_sessions.attach(handlers, internal)
     return session, login_error
   end)
 
+  -- A computer logs in the user a domain admin allowed for it (computer token only, no
+  -- password): terminals that should work without anyone logging in.
+  handlers.autologin = function(ctx)
+    local hostname, err = require_computer(ctx)
+    if not hostname then
+      return nil, err
+    end
+    local session, autologin_error = dir:autologin(hostname, now())
+    if session then
+      save_sessions()
+    end
+    return session, autologin_error
+  end
+
   handlers.validate = with_args(ARGS.token, function(ctx, args)
     local hostname, err = require_computer(ctx)
     if not hostname then

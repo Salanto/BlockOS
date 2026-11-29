@@ -85,6 +85,9 @@ function dc_admin.attach(handlers, internal)
     computer_assign = { ARGS.computer_assign, function(args)
       return dir:assign_computer_roles(args.hostname, args.roles)
     end },
+    computer_autologin = { ARGS.computer_autologin, function(args)
+      return dir:set_autologin(args.hostname, args.user)
+    end },
     computer_remove = { ARGS.hostname, function(args)
       return dir:remove_computer(args.hostname)
     end },

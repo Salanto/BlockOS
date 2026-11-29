@@ -75,6 +75,7 @@ local ARGS = {
     prune = { type = "boolean", optional = true },
   },
   computer_assign = { hostname = NAME, roles = "table" },
+  computer_autologin = { hostname = NAME, user = { type = "string", optional = true, max = 32 } },
   route = { to = NAME },
   profile_set = {
     apps = { type = "table", optional = true },

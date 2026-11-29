@@ -53,11 +53,20 @@ rpc.set_computer_token_provider(function()
 end)
 
 -- When a program finds the login expired (e.g. after 24 hours), ask for the
--- password once instead of failing.
+-- password once instead of failing; an automatic login just asks the controller again.
 rpc.set_relogin_handler(function()
   local user = blockos and blockos.user
   if not (user and user.source == "domain") then
     return nil
+  end
+  if user.is_autologin then
+    local renewed = domain.autologin()
+    if not renewed then
+      return nil
+    end
+    user.token, user.groups = renewed.token, renewed.groups
+    user.is_admin = domain.is_admin(user)
+    return renewed.token
   end
   local ui = blockos.ui
   ui.print("Your login has expired.", "warn")
@@ -230,6 +239,16 @@ function domain.login(name, password)
   return call("login", { name = name, password = password }, {
     timeout = domain.QUICK_SECONDS / 2, retries = 1, is_quick = true,
   })
+end
+
+--- Log in the user a domain admin allowed this computer to log in by itself
+-- (`domain computer autologin`), with the computer token only.
+-- @treturn[1] table session { token, name, groups, expires }
+-- @treturn[2] nil
+-- @treturn[2] string why not
+function domain.autologin()
+  return call("autologin", nil, { timeout = domain.QUICK_SECONDS / 2, retries = 1,
+    is_quick = true })
 end
 
 --- Who is behind a user token? Asks the controller every time (no cache).
@@ -432,6 +451,17 @@ function domain.login_provider()
     end,
     logout = function(user)
       domain.logout(user.token)
+    end,
+    -- At boot: the user this computer may log in by itself, if a domain admin allowed one.
+    autologin = function()
+      local session = domain.autologin()
+      if not session then
+        return nil
+      end
+      local user = { name = session.name, source = "domain", domain = domain.name(),
+        groups = session.groups, token = session.token, is_autologin = true }
+      user.is_admin = domain.is_admin(user)
+      return user
     end,
   }
 end

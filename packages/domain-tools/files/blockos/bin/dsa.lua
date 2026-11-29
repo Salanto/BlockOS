@@ -49,10 +49,12 @@ local tabs = {
       local seen = domain.describe_seen(host)
       local has_roles = #(host.roles or {}) > 0
       local roles = has_roles and ("  [" .. table.concat(host.roles, ",") .. "]") or ""
-      return string.format("%-16s %-8s %s%s", host.hostname, host.kind, seen, roles)
+      local auto = host.autologin and ("  auto:" .. host.autologin) or ""
+      return string.format("%-16s %-8s %s%s%s", host.hostname, host.kind, seen, roles, auto)
     end,
     hints = { { "c", "Shell" }, { "i", "Info" }, { "o", "Roles" }, { "u", "Update" },
-      { "b", "Reboot" }, { "s", "Service" }, { "l", "Log" }, { "d", "Remove" } },
+      { "b", "Reboot" }, { "s", "Service" }, { "l", "Log" }, { "a", "Autologin" },
+      { "d", "Remove" } },
   },
   {
     title = "Roles",
@@ -339,6 +341,19 @@ local function control_service(host)
 end
 
 actions[3] = {
+  -- A user this computer logs in by itself at boot (a terminal); no password is stored.
+  a = function(host)
+    local answers = ui.form("Autologin on " .. host.hostname
+      .. (host.autologin and (" (now " .. host.autologin .. ")") or ""),
+      { { label = "Domain user (empty: off): " } })
+    if not answers then
+      return
+    end
+    local user = answers[1] ~= "" and answers[1] or nil
+    run("computer_autologin", { hostname = host.hostname, user = user }, user
+      and (host.hostname .. " logs " .. user .. " in by itself from its next boot.")
+      or (host.hostname .. " no longer logs anyone in by itself."))
+  end,
   c = function(host)
     if host then
       shell.run("rsh", host.hostname)

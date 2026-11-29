@@ -654,6 +654,7 @@ function Directory:list_hosts(now, today)
       days_unseen = days_unseen,
       is_stale = days_unseen ~= nil and days_unseen >= directory.STALE_DAYS,
       roles = computer.roles or {},
+      autologin = computer.autologin,
     }
   end
   table.sort(hosts, function(a, b) return a.hostname < b.hostname end)
@@ -758,6 +759,49 @@ end
 
 --- @treturn {table...} { name, packages, settings, prune?, computers = { hostnames } } sorted
 --   by name.
+--- Let a computer log one domain user in by itself at boot (a terminal nobody should have
+-- to log into), or stop it (user nil). Set by a domain admin; no password is stored: the
+-- computer proves who it is with its computer token (Directory:autologin).
+-- @tparam string hostname
+-- @tparam[opt] string user
+-- @treturn[1] true
+-- @treturn[2] nil
+-- @treturn[2] string error message
+function Directory:set_autologin(hostname, user)
+  local computer = self.data.computers[hostname]
+  if not computer then
+    return nil, "no such computer"
+  end
+  if user and not self.data.users[user] then
+    return nil, "no such user"
+  end
+  computer.autologin = user
+  return true
+end
+
+--- A session for the user a computer may log in by itself (set_autologin), if any.
+-- @tparam string hostname The computer (from its computer token).
+-- @tparam number now
+-- @treturn[1] table session { token, name, groups, expires }
+-- @treturn[2] nil
+-- @treturn[2] string why not
+function Directory:autologin(hostname, now)
+  local computer = self.data.computers[hostname]
+  local name = computer and computer.autologin
+  if not name then
+    return nil, "no autologin for this computer"
+  end
+  local user = self.data.users[name]
+  if not user or user.is_enabled == false then
+    return nil, "the autologin user " .. name .. " is gone or disabled"
+  end
+  local token = new_token()
+  self.sessions[token] = { name = name, expires = now + directory.SESSION_SECONDS,
+    computer = hostname }
+  return { token = token, name = name, groups = self:groups_of(name),
+    expires = now + directory.SESSION_SECONDS }
+end
+
 function Directory:list_computer_roles()
   local list = {}
   for name, role in pairs(self.data.computer_roles) do

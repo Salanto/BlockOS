@@ -421,4 +421,28 @@ return function(t)
     t.ok(not domain.handlers.route(domain.computer, { to = "nobody" }))
     t.ok(not domain.handlers.route({ sender = 3 }, { to = "bob" }), "joined computers only")
   end)
+  t.it("autologin: a computer logs in the user an admin allowed, with its token only",
+    function()
+      local domain = new_domain()
+      domain.dir:add_user("salanto", "pw")
+      local refused, why = domain.handlers.autologin(domain.computer)
+      t.eq(refused, nil, "nobody allowed yet")
+      t.ok(why:find("no autologin", 1, true), why)
+      local admin = assert(login(domain, "admin", "secret"))
+      assert(domain.handlers.computer_autologin(as_user(domain, admin),
+        { hostname = "pc1", user = "salanto" }))
+      local session = assert(domain.handlers.autologin(domain.computer))
+      t.eq(session.name, "salanto")
+      t.ok(domain.handlers.validate(domain.computer, { token = session.token }),
+        "a normal session the services accept")
+      t.eq(domain.handlers.autologin({ sender = 7, computer_token = "wrong" }), nil,
+        "only with the computer's own token")
+      local guest = login(domain, "salanto", "pw")
+      t.eq(domain.handlers.computer_autologin(as_user(domain, guest),
+        { hostname = "pc1", user = "admin" }), nil, "only domain admins allow it")
+      assert(domain.handlers.computer_autologin(as_user(domain, admin), { hostname = "pc1" }))
+      t.eq(domain.handlers.autologin(domain.computer), nil, "off again")
+      t.eq(domain.handlers.computer_autologin(as_user(domain, admin),
+        { hostname = "pc1", user = "nobody" }), nil, "the user must exist")
+    end)
 end

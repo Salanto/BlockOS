@@ -312,10 +312,40 @@ end
 function session.autologin_user()
   local name = settings.get("blockos.autologin")
   local account = name and name ~= "" and auth.get(name)
-  if not account then
+  if account then
+    return { name = account.name, source = "local", groups = {}, is_admin = account.is_admin }
+  end
+  return session.provider_autologin()
+end
+
+--- How long boot waits for a login provider (the domain client) to come up.
+session.AUTOLOGIN_WAIT_SECONDS = 15
+
+--- A login provider's automatic login (the domain: a user a domain admin allowed this
+-- computer to log in by itself). Waits a little for the provider at boot; only when the
+-- domain package is installed, so other computers never wait.
+-- @treturn table|nil A user record.
+function session.provider_autologin()
+  if not pcall(import, "domain") then
     return nil
   end
-  return { name = account.name, source = "local", groups = {}, is_admin = account.is_admin }
+  local deadline = os.clock() + session.AUTOLOGIN_WAIT_SECONDS
+  while true do
+    local provider = auth.provider("domain")
+    if provider and provider.autologin then
+      if not provider.is_available() then
+        return nil
+      end
+      local ok, user = pcall(provider.autologin)
+      if ok and user then
+        return user
+      end
+    end
+    if os.clock() >= deadline then
+      return nil
+    end
+    sleep(1)
+  end
 end
 
 --- Login/session loop. Never returns.
