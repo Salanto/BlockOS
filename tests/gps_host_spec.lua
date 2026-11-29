@@ -1,0 +1,50 @@
+-- The gps-host package: positions, the modem it answers from, and the GPS answer itself.
+return function(t)
+  t.it("positions are three numbers, typed with spaces or commas", function()
+    local gps_host = t.fresh_import()("gps_host")
+    local pos = assert(gps_host.parse("120 64 -340"))
+    t.eq(pos.x, 120)
+    t.eq(pos.z, -340)
+    t.eq(gps_host.format(assert(gps_host.parse("1, 2.5, 3"))), "1 2.5 3")
+    t.ok(not gps_host.parse("1 2"), "two numbers are not a position")
+    t.ok(not gps_host.parse("a b c"))
+    local config = { get = function() return "5 6 7" end }
+    t.eq(gps_host.position(config).y, 6)
+    t.eq(gps_host.position({ get = function() return nil end }), nil)
+  end)
+
+  t.it("only a wireless modem on the computer answers (a wired one has no distance)",
+    function()
+      local gps_host = t.fresh_import()("gps_host")
+      local api = {
+        getType = function(side) return (side == "left" or side == "top") and "modem" or nil end,
+        call = function(side, method)
+          assert(method == "isWireless")
+          return side == "top"
+        end,
+      }
+      t.eq(gps_host.find_modem(api), "top")
+      t.eq(gps_host.find_modem({ getType = function() return nil end }), nil)
+    end)
+
+  t.it("a PING heard on our modem gets { x, y, z } on its reply channel", function()
+    local gps_host = t.fresh_import()("gps_host")
+    local sent = {}
+    local function transmit(side, channel, reply, payload)
+      sent[#sent + 1] = { side = side, channel = channel, reply = reply, payload = payload }
+    end
+    local pos = { x = 1, y = 70, z = -3 }
+    local ping = { side = "top", channel = 65534, reply_channel = 65534, body = "PING",
+      distance = 12 }
+    t.ok(gps_host.answer(ping, "top", pos, transmit))
+    t.eq(sent[1].channel, 65534, "on the requester's reply channel")
+    t.eq(sent[1].reply, 65534, "from the GPS channel")
+    t.eq(table.concat(sent[1].payload, ","), "1,70,-3")
+    t.eq(#sent[1].payload, 3, "exactly three numbers, as gps.locate checks")
+    local wired = { side = "top", channel = 65534, reply_channel = 65534, body = "PING" }
+    t.ok(not gps_host.answer(wired, "top", pos, transmit), "no distance: not answered")
+    local other = { side = "top", channel = 1, reply_channel = 1, body = "PING", distance = 3 }
+    t.ok(not gps_host.answer(other, "top", pos, transmit), "another channel")
+    t.eq(#sent, 1)
+  end)
+end

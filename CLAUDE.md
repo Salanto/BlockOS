@@ -434,6 +434,7 @@ Peer liveness uses the local receive time, never the sender's clock.
   network: name, kind, online, distance and direction with GPS; never what is installed
   where), the inventory in dsa (packages, services, roles per computer, "which computers
   have X"), themes and wallpapers, the pinned icons roaming with the profile.
+- **GPS (built):** `gps-host` answers CC's GPS requests from `blockos.gps_host.position` as a service (`gps-host set x y z | auto | clear`), so GPS hosts run BlockOS too.
 - **Later:** uninstall of BlockOS itself, local IPC via custom events, tab completion,
   pocket computer support.
 

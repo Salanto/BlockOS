@@ -509,6 +509,15 @@ item, or "create items" when everything is from one mod), set its role, tick its
 from the items inside (or a whole mod), or make it a hold chest. `logistics chest <chest>`
 prints the same contents.
 
+**GPS (`gps-host`).** Positions come from CC's GPS: four host computers with wireless or
+ender modems, not all at the same height. Install `gps-host` on each (`pkg install
+gps-host`) and give it that computer's own coordinates: look at the computer, read
+"Targeted Block" in F3, then `gps-host set <x> <y> <z>` (a fifth host and later can use
+`gps-host set auto`). The host answers GPS requests as a service, so it keeps running BlockOS
+like any other computer; until it has a position and a wireless modem it shows a notice.
+`gps-host` alone shows its position and how many requests it answered; `gps locate` on any
+computer tests the cluster. Keep the hosts in a loaded chunk.
+
 **Double chests.** A double chest with a modem on each half shows up as two inventories
 holding the same slots. The node finds such pairs (same size, same contents), checks once
 by moving one item and putting it back, and from then on counts, sorts into and takes from
