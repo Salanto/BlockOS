@@ -24,7 +24,7 @@ local logistics = import("logistics")
 local logistics_hub = {}
 
 logistics_hub.MAX_ALERTS = 20
-logistics_hub.MAX_MOVES = 50
+logistics_hub.MAX_MOVES = 200
 --- A node is shown as stale after this many rounds without a report.
 logistics_hub.STALE_ROUNDS = 3
 --- Seconds before a low item is asked to be crafted again (when no job shows up).
@@ -255,17 +255,55 @@ function logistics_hub.new(options)
     return { lease = lease }
   end
 
+  -- Why a move happened, from the roles of the two blocks (for `logistics moves`).
+  local function move_reason(from_block, to_block)
+    local from_role = from_block and from_block.role
+    local to_role = to_block and to_block.role
+    if from_block and from_block.hold then
+      return "out of a hold chest"
+    elseif to_block and to_block.hold then
+      return "into a hold chest"
+    elseif from_role == "input" then
+      return "sorted from an input"
+    elseif from_role == "port" then
+      return "arrived through the port"
+    elseif to_role == "port" then
+      return "to the port, for another node"
+    elseif to_role == "output" then
+      return "delivered"
+    elseif to_role == "machine" then
+      return "to a machine"
+    elseif from_role == "machine" then
+      return "out of a machine"
+    elseif to_role == "recycle" then
+      return "to the recycler"
+    elseif to_block and type(to_block.filter) == "table" and #to_block.filter > 0 then
+      return "into its filtered chest"
+    end
+    return nil
+  end
+
   local function record_moves(name, moves)
     local new = {}
-    local totals = hub.nodes[name].report.totals or {}
+    local report = hub.nodes[name].report
+    local totals = report.totals or {}
+    local blocks = {}
+    for _, block in ipairs(report.blocks or {}) do
+      blocks[block.handle] = block
+    end
     for _, move in ipairs(moves or {}) do
       hub.move_seq = hub.move_seq + 1
       local found = totals[move.item]
+      local from_block, to_block = blocks[move.from], blocks[move.to]
       hub.moves[#hub.moves + 1] = {
         seq = hub.move_seq,
         node = name,
         from = move.from,
         to = move.to,
+        from_label = from_block and from_block.label or nil,
+        to_label = to_block and to_block.label or nil,
+        why = move_reason(from_block, to_block),
+        at = os.epoch("utc"),
         item = move.item,
         label = found and found.label or move.item,
         count = move.count,
@@ -288,6 +326,8 @@ function logistics_hub.new(options)
       node = to_node,
       from_node = from_node,
       crossing = true,
+      why = "crossed from " .. from_node,
+      at = os.epoch("utc"),
       item = item,
       label = found and found.label or item,
       count = count,

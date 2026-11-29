@@ -502,6 +502,12 @@ is in stock comes now, the rest is made after a yes.
 Then on any computer: `logistics node forget <node>`. Forgetting a node whose computer
 still runs logistics-node does nothing lasting: its next report brings it back.
 
+**What moved where.** `logistics moves [text]` lists recent moves, newest first: when, how
+many of what, on which node from which chest to which, and why (sorted from an input, out of
+a hold chest, into its filtered chest, delivered, crossed from another node...). The
+full-screen tool has the same list as its Moves tab; `/ pink` finds every move of pink dye.
+The controller keeps the last 200 moves since it started.
+
 **Identifying inventories.** Find a chest (Storage tab, `f`: drop any item into it) or press
 Enter on any row of the Storage tab and its card opens: what it holds (the biggest first),
 its role, rules and fill. From there: label it after what is inside (it suggests the main

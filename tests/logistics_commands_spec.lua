@@ -105,4 +105,25 @@ return function(t)
       { mod = "create" } }, { [1] = true, [3] = true })
     t.eq(table.concat(filter, " "), IRON .. " create:*")
   end)
+  t.it("the move log says when, where and why", function()
+    local import = t.fresh_import()
+    import("roles").env.is_joined = function() return false end
+    import("logistics_alarms").env.broadcast = function() end
+    local hub = import("logistics_hub").new({ config = {}, save = function() return true end })
+    local PINK = "minecraft:pink_dye"
+    hub.update("storage-color", { totals = { [PINK] = { count = 5, label = "Pink Dye" } },
+      poll_seconds = 1000, blocks = {
+        { handle = "chest_1", label = "Pink Dye", role = "storage", hold = true },
+        { handle = "chest_2", label = "spare", role = "storage" },
+        { handle = "chest_3", label = "input", role = "input" } },
+      moves = {
+        { from = "chest_1", to = "chest_2", item = PINK, count = 5 },
+        { from = "chest_3", to = "chest_2", item = PINK, count = 2 } } }, {})
+    t.eq(hub.moves[1].why, "out of a hold chest")
+    t.eq(hub.moves[2].why, "sorted from an input")
+    t.ok(hub.moves[1].at, "with the time")
+    local line = import("logistics_tool").describe_move(hub.moves[1])
+    t.ok(line:find("5 Pink Dye  storage-color: Pink Dye -> spare (out of a hold chest)", 1,
+      true), line)
+  end)
 end

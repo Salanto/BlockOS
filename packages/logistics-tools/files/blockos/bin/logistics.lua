@@ -69,6 +69,7 @@ local function print_usage()
   print("       logistics orders | order show|cancel|resume <id> | order <item> [n]")
   print("       logistics chests | chest <chest> [role|label|pos|filter|hold ...]")
   print("       logistics tidy     filtered chests get what belongs in them, everywhere")
+  print("       logistics moves [text]   what moved where and why, newest first")
   print("       logistics machines [scan]   machines, busy/slots; scan sets them up")
   print("       logistics recipes | recipe <item> [teach|edit|remove|...]")
   print("       logistics cell ... | library ...   (cells and the shared recipes)")
@@ -320,6 +321,30 @@ local function show_storages(connection)
     { title = "FILL", key = describe_storage_fill },
     { title = "NAME", key = "handle" },
   }, rows, function(row) return row.role == "ignore" and "faint" or "text" end)
+end
+
+-- logistics moves [text]: recent moves, newest first, optionally only those that match.
+local function show_moves(connection, filter)
+  local result, err = connection.call("moves", { since = 0 })
+  if not result then
+    return fail(err)
+  end
+  local wanted = filter and filter:lower() or nil
+  local shown = 0
+  ui.title("Moves (newest first)")
+  for index = #result.moves, 1, -1 do
+    local line = logistics_tool.describe_move(result.moves[index])
+    local is_match = not wanted or (line .. " " .. tostring(result.moves[index].item)):lower()
+      :find(wanted, 1, true)
+    if is_match and shown < 40 then
+      ui.print(line)
+      shown = shown + 1
+    end
+  end
+  if shown == 0 then
+    ui.print(wanted and ("No moves of \"" .. filter .. "\" since the controller started.")
+      or "No moves since the controller started.", "dim")
+  end
 end
 
 -- logistics tidy: filtered chests get what belongs in them, across the network.
@@ -612,6 +637,7 @@ local REMOTE_COMMANDS = {
   chests = true,
   chest = true,
   tidy = true,
+  moves = true,
   map = true,
   levels = true,
   node = true,
@@ -730,6 +756,8 @@ elseif command == nil or REMOTE_COMMANDS[command] then
     logistics_tool.show_map(connection)
   elseif command == "tidy" then
     tidy(connection)
+  elseif command == "moves" then
+    show_moves(connection, options.words[2] and table.concat(options.words, " ", 2) or nil)
   elseif command == "chests" then
     show_storages(connection)
   elseif command == "chest" and options.words[2] and not options.words[3] then

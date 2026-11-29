@@ -40,6 +40,23 @@ function logistics_tool.columns(name, number, note)
     tostring(number), note and (" " .. note) or "")
 end
 
+--- One move of the log as a line: when, how many of what, where from and to, why.
+-- @tparam table move From the moves op.
+-- @treturn string
+function logistics_tool.describe_move(move)
+  local when = move.at and os.date("%H:%M", math.floor(move.at / 1000)) or "--:--"
+  local where
+  if move.crossing then
+    where = tostring(move.from_node) .. " -> " .. tostring(move.node)
+  else
+    where = string.format("%s: %s -> %s", tostring(move.node),
+      move.from_label or move.from or "?", move.to_label or move.to or "?")
+  end
+  return string.format("%s %5d %s  %s%s", when, move.count or 0,
+    logistics.display_name(move.label, move.item), where,
+    move.why and (" (" .. move.why .. ")") or "")
+end
+
 --- A label for an inventory from what it holds: its main item (most of what is inside),
 -- else the mod everything comes from ("create items"), else nothing.
 -- @tparam table info From the inspect op: { items = { { item, label, count } }, total }.
@@ -695,6 +712,29 @@ function logistics_tool.run(connection)
         end
       end,
     },
+  }
+
+  -- Moves: what went where and why, newest first (searchable: "/ pink").
+  tabs[#tabs + 1] = {
+    title = "Moves",
+    searchable = true,
+    load = function()
+      local result, err = connection.call("moves", { since = 0 })
+      if not result then
+        return nil, err
+      end
+      local rows = {}
+      for index = #result.moves, 1, -1 do
+        rows[#rows + 1] = result.moves[index]
+      end
+      return rows
+    end,
+    describe = function(move) return logistics_tool.describe_move(move) end,
+    search_text = function(move)
+      return logistics_tool.describe_move(move) .. " " .. tostring(move.item)
+    end,
+    hints = {},
+    keys = {},
   }
 
   import("tab_app").run({
