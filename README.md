@@ -478,6 +478,15 @@ CraftNet holds for orders (made items waiting for the order or the parent recipe
 them), and BlockOS takes from it last. Put hold chests outside AE2, so ME crafting and
 terminals cannot use held items.
 
+**The ME system (`logistics-me`).** Install `logistics-me` on a node whose storage
+network has an Advanced Peripherals ME Bridge: the whole ME system becomes one storage block
+(its items count, requests take from it, inputs are sorted into it), and it crafts for
+CraftNet as the unit `@me`: whatever AE2 can craft is offered, one batch is one crafting job
+on a free crafting CPU, and it is done when AE2 stops crafting and the items came in. AE2
+uses its own stock for ingredients, so CraftNet reserves nothing for it; keep held items in
+hold chests outside the ME system. AE2 cannot be told to cancel a job: a cancelled batch is
+only no longer followed.
+
 **Words.** A *node* is a computer with its own storage cable. A *chest role* says what a
 block is for (storage, input, output, port, machine, recycle, ignore); a *machine block* is
 one with the machine role. A *unit* takes runs: a station, a cell, a producer (a workbench

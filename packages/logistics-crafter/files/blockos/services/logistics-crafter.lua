@@ -29,10 +29,10 @@ local function run(ctx)
   local cells_file = logistics.persisted(cells_path, {})
   local recipes, groups, cells = recipes_file.state, groups_file.state, cells_file.state
   local function save()
-    -- Library recipes come from the hub again after a restart: not saved here.
+    -- Library and ME recipes come back by themselves after a restart: not saved here.
     local own = {}
     for item, recipe in pairs(recipes) do
-      if not recipe.from_library then
+      if not recipe.from_library and not recipe.me then
         own[item] = recipe
       end
     end

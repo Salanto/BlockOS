@@ -25,6 +25,8 @@
 local logistics = import("logistics")
 local logistics_recipes = import("logistics_recipes")
 local logistics_cells = import("logistics_cells")
+-- The ME crafting unit, when logistics-me is installed.
+local has_me, logistics_me = pcall(import, "logistics_me")
 
 local logistics_crafter = {}
 
@@ -156,11 +158,26 @@ function logistics_crafter.new(options)
     return options.save()
   end
 
+  -- The crafter's jobs the ME system runs.
+  local function me_jobs()
+    local list = {}
+    for _, job in ipairs(crafter.jobs) do
+      local recipe = recipes[job.item]
+      if recipe and recipe.me then
+        list[#list + 1] = job
+      end
+    end
+    return list
+  end
+
   --- Machine units for the capability map: each group is a unit with one slot per
   -- station; a plain machine block used by a recipe is a unit with one slot.
   -- @treturn table [unit] = { slots, busy }
   function crafter.units()
     local units = {}
+    if crafter.me and crafter.me.available() then
+      units[logistics_me.UNIT] = crafter.me.unit(me_jobs())
+    end
     for name, stations in pairs(groups) do
       local busy = 0
       for _, station in ipairs(stations) do
@@ -282,7 +299,7 @@ function logistics_crafter.new(options)
         needs[item] = logistics_recipes.ingredients(recipe)
         makes[item] = recipe.makes or 1
         local def = recipe.cell and cell_defs[recipe.cell]
-        kinds[item] = def and def.kind or nil
+        kinds[item] = def and def.kind or (recipe.me and logistics_me.UNIT) or nil
       end
     end
     table.sort(list)
@@ -369,10 +386,11 @@ function logistics_crafter.new(options)
     end
     for _, job in ipairs(crafter.jobs) do
       local recipe = recipes[job.item]
-      if job.state == "queued" and not (recipe and recipe.cell) then
+      if job.state == "queued" and not (recipe and (recipe.cell or recipe.me)) then
         return free
       end
     end
+    local me_free = crafter.me and crafter.me.free(me_jobs()) or 0
     for item, recipe in pairs(recipes) do
       local def = recipe.cell and cell_defs[recipe.cell]
       if recipe.is_ready and def then
@@ -380,6 +398,11 @@ function logistics_crafter.new(options)
           crafter.cell_runner.free(recipe.cell, def, item, cell_jobs(recipe.cell), recipes))
         if runs > 0 then
           free[item] = { runs = runs, makes = recipe.makes or 1 }
+        end
+      elseif recipe.is_ready and recipe.me then
+        if me_free > 0 then
+          -- bulk: one run makes one item and a batch may be large (one craftItem call).
+          free[item] = { runs = me_free * logistics_me.RUNS_PER_CPU, makes = 1, bulk = true }
         end
       elseif recipe.is_ready and not recipe.cell then
         local taken, runs = {}, 0
@@ -448,7 +471,8 @@ function logistics_crafter.new(options)
     if not (recipe and recipe.is_ready) then
       return nil, "no recipe for " .. tostring(item) .. " on this node"
     end
-    local most = logistics_crafter.MAX_RUNS * recipe.makes
+    local most = recipe.me and logistics_me.RUNS_PER_CPU
+      or logistics_crafter.MAX_RUNS * recipe.makes
     count = math.min(math.max(1, math.floor(count)), most)
     local job = find_job(item, tag)
     if job then
@@ -495,6 +519,17 @@ function logistics_crafter.new(options)
       end
     end,
   })
+
+  crafter.me = has_me and logistics_me.new({
+    node = node,
+    clock = clock,
+    note = note,
+    finish = function(job, state, why)
+      if index_of(job) then
+        finish(job, state, why)
+      end
+    end,
+  }) or nil
 
   --- Stop a job; what is in its machines goes back to storage.
   -- @tparam string item
@@ -741,8 +776,20 @@ function logistics_crafter.new(options)
     local jobs = table.move(crafter.jobs, 1, #crafter.jobs, 1, {}) -- jobs may end meanwhile
     for _, job in ipairs(jobs) do
       local recipe = recipes[job.item]
-      if budget > 0 and index_of(job) and not (recipe and recipe.cell) then
+      if budget > 0 and index_of(job) and not (recipe and (recipe.cell or recipe.me)) then
         tick_job(job)
+      end
+    end
+    if crafter.me then
+      local ok, err = pcall(crafter.me.refresh, recipes)
+      if not ok then
+        note("warn", "reading the ME system: %s", tostring(err))
+      end
+      local list = me_jobs()
+      for _, job in ipairs(list) do
+        if index_of(job) then
+          crafter.me.tick(job, list)
+        end
       end
     end
     local names = {}

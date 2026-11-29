@@ -19,6 +19,23 @@ local function can_move(source)
   return type(source.list) == "function" and type(source.push) == "function"
 end
 
+-- Can items go between two blocks: the same source, or one that moves items to and from
+-- other sources itself (an ME system: source.crosses).
+local function reaches(a, b)
+  return a == b or a.crosses == true or b.crosses == true
+end
+
+-- Move a stack from one block to another (pcall-style results: ok, moved). Into a
+-- crossing source (an ME system) it is pulled in, since a chest cannot push into it.
+local function move(from, to, slot, stack, limit, to_slot)
+  if from.source ~= to.source and not from.source.crosses and to.source.pull then
+    local count = math.min(limit or stack.count, stack.count)
+    return pcall(to.source.pull, to.handle, from.handle,
+      { name = stack.name, nbt = stack.nbt, count = count })
+  end
+  return pcall(from.source.push, from.handle, to.handle, slot, limit, to_slot)
+end
+
 -- Does a block (as last read) hold the item: a key, or a plain id for any variant?
 local function holds(inventory, item)
   return inventory.items ~= nil and logistics.count_of(inventory.items, item) > 0
@@ -41,7 +58,7 @@ end
 local function storage_targets(inventories, source, item, purpose)
   local groups = { {}, {}, {}, {}, {}, {} }
   for _, inventory in ipairs(inventories) do
-    if inventory.role == "storage" and inventory.source == source then
+    if inventory.role == "storage" and reaches(inventory.source, source) then
       local group = nil
       if purpose == "store" then
         if not inventory.hold and logistics.filter_accepts(inventory.filter, item) then
@@ -72,7 +89,7 @@ local function sort_slot(inventories, input, slot, stack, moves_left, on_move)
     if remaining <= 0 or moves >= moves_left then
       break
     end
-    local ok, moved = pcall(input.source.push, input.handle, target.handle, slot)
+    local ok, moved = move(input, target, slot, stack)
     moves = moves + 1
     if not ok then
       return moves, tostring(moved)
@@ -146,8 +163,7 @@ local function take_from(storage, output, item, wanted, on_move, to_slot)
     end
     local key = logistics.item_key(stack)
     if logistics.item_matches(key, item) then
-      local pushed, moved = pcall(storage.source.push, storage.handle, output.handle, slot,
-        wanted - moved_total, to_slot)
+      local pushed, moved = move(storage, output, slot, stack, wanted - moved_total, to_slot)
       if not pushed or (moved or 0) == 0 then
         -- The output is full (or gone): no point in trying more slots.
         return moved_total, true

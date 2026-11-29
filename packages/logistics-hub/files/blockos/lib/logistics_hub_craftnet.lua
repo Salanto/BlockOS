@@ -43,6 +43,8 @@ logistics_hub_craftnet.FIRST_LEASE_SECONDS = 30
 logistics_hub_craftnet.LEASE_SECONDS = 120
 --- Most runs one batch takes, so a big order spreads over every free machine.
 logistics_hub_craftnet.MAX_BATCH_RUNS = 16
+--- Most items one batch of a bulk unit (an ME system: free = { runs, makes, bulk }) gets.
+logistics_hub_craftnet.MAX_BULK_RUNS = 256
 --- How long a node waits before asking again when there was nothing for it.
 logistics_hub_craftnet.WAIT_SECONDS = 5
 --- Answers to recent claims, by ask id (a repeated ask gets the same answer).
@@ -681,7 +683,10 @@ function logistics_hub_craftnet.attach(hub, internal)
     local now = logistics_hub.env.clock()
     local room = {}
     for item, offer in pairs(free) do
-      room[item] = math.min(math.floor(offer.runs or 0), logistics_hub_craftnet.MAX_BATCH_RUNS)
+      -- A bulk unit (an ME system) makes any amount in one go; machines are capped.
+      local most = offer.bulk and logistics_hub_craftnet.MAX_BULK_RUNS
+        or logistics_hub_craftnet.MAX_BATCH_RUNS
+      room[item] = math.min(math.floor(offer.runs or 0), most)
     end
     local batches = {}
     for _, demand in ipairs(candidates(name, free)) do
