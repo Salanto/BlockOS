@@ -417,6 +417,15 @@ shows the whole chain, why each part waits ("needs 4 cobblestone (nothing makes 
 the order's log. A recipe that needs its own result, or a chain deeper than 8 steps, is
 refused instead of looping.
 
+**Workbench (crafting-table recipes).** A crafty turtle crafts grid recipes for its node:
+`pkg install logistics-agent` on the turtle, put a chest above it (inbox) and one below
+(outbox), wire both to the node's storage cable and give them the **machine** role. Lay one
+set of a recipe out on the turtle's 3x3 grid (slots 1-3, 5-7, 9-11) and run `bench teach`:
+it crafts once and keeps the pattern. Then teach the node the recipe by example as usual
+(`logistics craft teach minecraft:piston`, putting the ingredients into the inbox). From then
+on the turtle crafts whenever the inbox holds a full set, and CraftNet uses it like any
+other machine. `bench list` shows its patterns.
+
 `logistics map` (or `m` in the Storage tab) shows a node as a map: inputs and outputs on the
 left, storage on the right with fill bars, and items flying along the lines as they are sorted
 or requested; Tab shows the next node. Advanced computers get colours and mouse clicks; basic
