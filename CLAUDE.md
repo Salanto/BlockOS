@@ -300,6 +300,8 @@ minutes marks the service `failed`. `condition` returning false marks it `n/a`.
 | `blockos.alerts.notify` | event `alert` (same payload), sent by the hub to computers named by a `computer` channel; `alerts watch` shows them, programs use `alerts.parse`. |
 | `blockos.logistics.alert` | event `level_alert` `{ server, item, label, count, limit, is_low }`, broadcast by the hub only when an item goes low or recovers (also raised to the alert hub as source `logistics`). |
 
+Logistics declares every hub operation's schema once in `logistics_client.OPS` (by schema name) and who calls it in `logistics_client.AUDIENCE` (player, admin, machine); the node report's crafting part in `logistics_client.CRAFTING_SCHEMA`. The README has the logistics vocabulary and the list of saved files.
+
 **Wire format** (`net/lib/wire.lua`): every message uses one envelope, so nothing is parsed by
 hand:
 

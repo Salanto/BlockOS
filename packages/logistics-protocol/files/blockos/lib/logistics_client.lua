@@ -36,6 +36,19 @@ logistics_client.REPORT_SCHEMA = {
   kind = { type = "string", optional = true, max = 16 }, -- storage | combined | crafting
 }
 
+--- The crafting part of a node's report (logistics-crafter's summary). Every field is
+-- optional, so older crafters still pass.
+logistics_client.CRAFTING_SCHEMA = {
+  recipes = { type = "table", optional = true }, -- { item... } it can make
+  needs = { type = "table", optional = true },   -- [item] = { [ingredient] = per run }
+  makes = { type = "table", optional = true },   -- [item] = per run
+  kinds = { type = "table", optional = true },   -- [item] = cell kind
+  jobs = { type = "table", optional = true },    -- { { item, count, made, state, tag? } }
+  claims = { type = "boolean", optional = true },
+  units = { type = "table", optional = true },   -- [unit] = { slots, busy, kind?, cell? }
+  load = { type = "number", optional = true },   -- 0..1 of its rounds used
+}
+
 --- Build a node's report event, checked against REPORT_SCHEMA before it goes out.
 -- @tparam table report
 -- @treturn[1] table A wire event.
@@ -46,6 +59,13 @@ function logistics_client.report_event(report)
   if not ok then
     return nil, err
   end
+  if report.crafting then
+    local crafting_ok, crafting_error = wire.validate(report.crafting,
+      logistics_client.CRAFTING_SCHEMA)
+    if not crafting_ok then
+      return nil, "crafting: " .. tostring(crafting_error)
+    end
+  end
   return wire.event(logistics_client.REPORT_TOPIC, report)
 end
 
@@ -55,6 +75,92 @@ local COUNT = { type = "number", min = 1 }
 local HOLD = { type = "string", optional = true, max = 40 }
 local SEARCH = { type = "string", optional = true, max = 40 }
 local TAG = { type = "string", optional = true, max = 16 }
+
+--- Argument schemas of the hub's operations (protocol PROTOCOL), by schema name, declared
+-- once: the hub's handlers check every request against them (rpc.with_args), and clients
+-- can check what they send. Several operations may share one (order_id); operations
+-- without arguments have none. Who calls each operation is in AUDIENCE.
+logistics_client.OPS = {
+  item = { item = ITEM },
+  watch = {
+    item = ITEM,
+    limit = { type = "number", min = 1 },
+    refill_to = { type = "number", min = 0, optional = true }, -- 0 clears it
+    label = { type = "string", optional = true, max = 64 },
+    outputs = { type = "table", optional = true },
+  },
+  watch_all = { share = { type = "number", min = 0, optional = true } },
+  settings = {
+    chime = { type = "boolean", optional = true },
+    any_low_outputs = { type = "table", optional = true },
+    sound = { type = "table", optional = true },
+  },
+  -- `storage` and `output` are a peripheral name, (part of) a label, or node/name.
+  set_storage = {
+    storage = { type = "string", max = 96 },
+    role = { type = "string", optional = true, max = 16 },
+    label = { type = "string", optional = true, max = 64 },
+    pos = { type = "table", optional = true }, -- { x, y, z }: an output becomes a depot
+    clear_pos = { type = "boolean", optional = true },
+    forget = { type = "boolean", optional = true }, -- drop the entry (missing chests)
+  },
+  moves = { since = { type = "number", optional = true } },
+  -- `item` is an item id or (part of) its name.
+  -- `near` { x, y, z }: deliver to the nearest depot (for turtles and pockets).
+  request = {
+    item = ITEM,
+    count = { type = "number", min = 1 },
+    output = { type = "string", optional = true, max = 96 },
+    near = { type = "table", optional = true },
+  },
+  depots = { near = { type = "table", optional = true } },
+  craft = { item = ITEM, count = { type = "number", min = 1 } },
+  -- CraftNet orders: `output` like request's (delivered there once made).
+  order = {
+    item = ITEM,
+    count = { type = "number", min = 1 },
+    output = { type = "string", optional = true, max = 96 },
+    preview = { type = "boolean", optional = true }, -- only say what it would take
+  },
+  order_id = { id = { type = "number", min = 1 } },
+  library_set = { recipe = "table" },
+  library_del = { item = ITEM },
+  path_order = { item = ITEM, order = { type = "table", optional = true } },
+  -- A crafting node asks for work: `free` [item] = { runs, makes } (logistics_hub_craftnet).
+  claim = {
+    node = { type = "string", max = 32 },
+    ask = { type = "string", max = 40 },
+    free = "table",
+  },
+  -- A node's crafter asks for an ingredient it lacks, to go into one of its machines.
+  supply = {
+    node = { type = "string", max = 32 },
+    item = ITEM,
+    count = { type = "number", min = 1 },
+    target = { type = "string", max = 64 },
+    tag = { type = "string", optional = true, max = 16 }, -- the batch it is for
+  },
+  node = { node = { type = "string", max = 32 } },
+  -- A crafting-only node sends what waits in its port home.
+  deposit = { node = { type = "string", max = 32 }, items = "table" },
+}
+
+--- Who calls each operation of the hub: "player" (tools, boards, programs; logistics-users
+-- in managed mode), "admin" (logistics-admins) or "machine" (nodes: a joined computer in a
+-- domain, anyone without one).
+logistics_client.AUDIENCE = {
+  status = "player", alerts = "player", catalog = "player", watches = "player",
+  nodes = "player", storages = "player", moves = "player", jobs = "player",
+  recipes = "player", craft = "player", order = "player", orders = "player",
+  order_status = "player", order_cancel = "player", order_resume = "player",
+  library = "player", capabilities = "player", depots = "player",
+  subscribe_moves = "player", find_start = "player", find_finish = "player",
+  request = "player", outputs = "player",
+  watch = "admin", unwatch = "admin", watch_all = "admin", settings = "admin",
+  forget_node = "admin", set_storage = "admin", import_levels = "admin",
+  library_set = "admin", library_del = "admin", path_order = "admin", test_sound = "admin",
+  claim = "machine", supply = "machine", deposit = "machine",
+}
 
 --- The operations a controller (or a hub on the node's computer) calls on a node
 -- (protocol NODE_PROTOCOL), declared once: the node's handlers and the controller's

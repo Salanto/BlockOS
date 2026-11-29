@@ -470,6 +470,25 @@ teaching needed. A second smelting cell anywhere doubles smelting without new re
 only one node (losing it stops that work), which library recipes have no machine yet, and
 which cells no recipe uses.
 
+**Words.** A *node* is a computer with its own storage cable. A *chest role* says what a
+block is for (storage, input, output, port, machine, recycle, ignore); a *machine block* is
+one with the machine role. A *unit* takes runs: a station, a cell, a producer (a workbench
+turtle and the ME system are cells too). A *station group* is interchangeable stations on
+one node (`@mixers`, also written `@craft-a/mixers`); a *kind* is units that run the same
+recipes across the network (`@smelt`); a *pool* is a kind's figures (slots, busy, free),
+never configured. An *order* makes *demands*; a node works on a demand in *batches*. A
+*hold* keeps made items for the demand that needs them; a *reservation* keeps a batch's
+ingredients for it.
+
+**What is kept where** (all in `/etc/blockos`):
+
+| Computer | Files |
+|---|---|
+| controller | `logistics-controller` (levels, ports), `logistics-nodes` (node snapshot), `craftnet-book` (orders), `craftnet-library` (shared recipes); copies on `BAK-` floppies with `logistics backup on` |
+| every node | `logistics-node` (chest roles and labels), `logistics-levels` (only alone) |
+| crafting side | `logistics-recipes`, `logistics-machine-groups`, `logistics-cells` |
+| workbench turtle | `bench-recipes` |
+
 **The CraftNet board.** `logistics board <monitor> craftnet` shows the open orders (how far,
 and why one waits) and every crafting machine of every node as a picture that moves while it
 works, with how many of its slots are busy; an offline node's machines turn grey. Install

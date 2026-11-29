@@ -19,71 +19,9 @@ local logistics_alarms = import("logistics_alarms")
 
 local logistics_handlers = {}
 
-local ITEM = { type = "string", max = 128 }
-local ARGS = {
-  item = { item = ITEM },
-  watch = {
-    item = ITEM,
-    limit = { type = "number", min = 1 },
-    refill_to = { type = "number", min = 0, optional = true }, -- 0 clears it
-    label = { type = "string", optional = true, max = 64 },
-    outputs = { type = "table", optional = true },
-  },
-  watch_all = { share = { type = "number", min = 0, optional = true } },
-  settings = {
-    chime = { type = "boolean", optional = true },
-    any_low_outputs = { type = "table", optional = true },
-    sound = { type = "table", optional = true },
-  },
-  -- `storage` and `output` are a peripheral name, (part of) a label, or node/name.
-  set_storage = {
-    storage = { type = "string", max = 96 },
-    role = { type = "string", optional = true, max = 16 },
-    label = { type = "string", optional = true, max = 64 },
-    pos = { type = "table", optional = true }, -- { x, y, z }: an output becomes a depot
-    clear_pos = { type = "boolean", optional = true },
-    forget = { type = "boolean", optional = true }, -- drop the entry (missing chests)
-  },
-  moves = { since = { type = "number", optional = true } },
-  -- `item` is an item id or (part of) its name.
-  -- `near` { x, y, z }: deliver to the nearest depot (for turtles and pockets).
-  request = {
-    item = ITEM,
-    count = { type = "number", min = 1 },
-    output = { type = "string", optional = true, max = 96 },
-    near = { type = "table", optional = true },
-  },
-  depots = { near = { type = "table", optional = true } },
-  craft = { item = ITEM, count = { type = "number", min = 1 } },
-  -- CraftNet orders: `output` like request's (delivered there once made).
-  order = {
-    item = ITEM,
-    count = { type = "number", min = 1 },
-    output = { type = "string", optional = true, max = 96 },
-    preview = { type = "boolean", optional = true }, -- only say what it would take
-  },
-  order_id = { id = { type = "number", min = 1 } },
-  library_set = { recipe = "table" },
-  library_del = { item = ITEM },
-  path_order = { item = ITEM, order = { type = "table", optional = true } },
-  -- A crafting node asks for work: `free` [item] = { runs, makes } (logistics_hub_craftnet).
-  claim = {
-    node = { type = "string", max = 32 },
-    ask = { type = "string", max = 40 },
-    free = "table",
-  },
-  -- A node's crafter asks for an ingredient it lacks, to go into one of its machines.
-  supply = {
-    node = { type = "string", max = 32 },
-    item = ITEM,
-    count = { type = "number", min = 1 },
-    target = { type = "string", max = 64 },
-    tag = { type = "string", optional = true, max = 16 }, -- the batch it is for
-  },
-  node = { node = { type = "string", max = 32 } },
-  -- A crafting-only node sends what waits in its port home.
-  deposit = { node = { type = "string", max = 32 }, items = "table" },
-}
+-- Every operation's argument schema is declared once, in logistics_client (both sides
+-- load it): logistics_client.OPS, with logistics_client.AUDIENCE saying who calls it.
+local ARGS = import("logistics_client").OPS
 
 -- The domain package is optional: without it everything is open (standalone).
 local function roles_module()

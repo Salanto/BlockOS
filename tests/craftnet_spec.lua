@@ -715,4 +715,22 @@ return function(t)
     t.eq(map.single_node[1], "@mix")
     t.eq(map.totals["@mix"].slots, 2, "cells add up by kind")
   end)
+
+  t.it("every hub operation is declared in the protocol, with who calls it", function()
+    local hub, world = crafting_hub()
+    local client = world.import("logistics_client")
+    local handlers = world.import("logistics_handlers").new(hub)
+    for op in pairs(handlers) do
+      t.ok(client.AUDIENCE[op], "operation " .. op .. " says who calls it")
+    end
+    t.eq(client.AUDIENCE.claim, "machine")
+    t.eq(client.AUDIENCE.library_set, "admin")
+    t.ok(client.OPS.order.item, "schemas live in logistics-protocol")
+    t.ok(client.report_event({ node = "n", totals = {},
+      crafting = { recipes = {}, claims = true, load = 0.5 } }))
+    local bad, err = client.report_event({ node = "n", totals = {},
+      crafting = { claims = "yes" } })
+    t.ok(not bad, "a malformed crafting part is refused before it goes out")
+    t.ok(err:find("crafting"), err)
+  end)
 end

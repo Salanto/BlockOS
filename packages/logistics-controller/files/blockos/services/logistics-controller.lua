@@ -77,6 +77,7 @@ local function run(ctx)
     ["craftnet-book"] = import("paths").top(BOOK_FILE),
     ["craftnet-library"] = import("paths").top(LIBRARY_FILE),
     ["logistics-controller"] = path,
+    ["logistics-nodes"] = import("paths").top(NODES_FILE),
   }
   if ctx.config.get("blockos.logistics.backup", false) then
     local restored = craftnet_backup.restore(backup_files)
