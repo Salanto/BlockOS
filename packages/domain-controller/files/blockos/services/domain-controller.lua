@@ -7,10 +7,14 @@
 -- service drops expired sessions and warns when the disk is getting full.
 -- It is the domain's alert broker (dc_alerts): problems in the computers' status
 -- reports, and its own, go to the alert hub (alerts-hub) as alerts.
+-- What the broker knows is saved to /etc/blockos/dc-alerts, so problems raised before a
+-- restart are still resolved.
 -- Only runs once `dcpromo` has created the domain.
 
 local DIRECTORY_FILE = "etc/blockos/directory"
 local SESSIONS_FILE = "etc/blockos/sessions"
+-- Open problems and silent computers the broker knows (see dc_alerts).
+local ALERTS_FILE = "etc/blockos/dc-alerts"
 local SAVE_MARGIN_BYTES = 8 * 1024
 local LOW_SPACE_FRACTION = 0.2
 local HOUSEKEEPING_SECONDS = 300
@@ -77,7 +81,14 @@ local function run(ctx)
   local alerts = import("alerts")
   local notices = import("notices")
   local sender = alerts.sender()
-  local broker = import("dc_alerts").new(sender.raise)
+  local alerts_path = import("paths").top(ALERTS_FILE)
+  local broker
+  broker = import("dc_alerts").new(sender.raise, function()
+    if not pcall(fsx.write_table, alerts_path, broker.state()) then
+      log.warn("could not save the open alerts (is the disk full?)")
+    end
+  end)
+  broker.restore(fsx.read_table(alerts_path))
   local function own_name()
     return blockos.net and blockos.net.hostname() or "controller"
   end

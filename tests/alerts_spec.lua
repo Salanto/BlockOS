@@ -443,6 +443,85 @@ return function(t)
     t.eq(raised[2].title, "b")
   end)
 
+  t.it("a restarted hub still knows open alerts and queued sends", function()
+    local hub, state, alerts = new_hub({ discord = { target = "down", resolved = true } })
+    state.fail.down = true
+    hub.receive(alert(alerts, { source = "farm", key = "fuel", title = "Out of fuel" }))
+    hub.deliver_due()
+    local saved = textutils.unserialise(textutils.serialise(hub.state()))
+    t.ok(saved, "the state can be saved as a file")
+
+    local again, again_state, again_alerts, alerts_hub = new_hub({
+      discord = { target = "down", resolved = true },
+    })
+    again.restore(saved)
+    t.eq(#again.active_list(), 1, "the open alert is still known")
+    t.eq(again.list().channels[1].queued, 1, "the queued send is still there")
+    t.eq(#again.list().history, 1)
+    local ok = { source = "farm", key = "fuel", level = "ok", title = "Fuel back" }
+    t.eq(again.receive(alert(again_alerts, ok)).queued, 1, "so its fix goes out")
+    again_state.fail.down = nil
+    again_state.advance(alerts_hub.RETRY_SECONDS)
+    again.deliver_due()
+    t.eq(again_state.got[1].alert.title, "Out of fuel", "the old send goes out first")
+  end)
+
+  t.it("a sender keeps an alert while no hub is found", function()
+    local alerts = new_alerts()
+    alerts.RESEND_SECONDS = 0.05
+    local tries = 0
+    local sender = alerts.sender(function()
+      tries = tries + 1
+      return tries >= 2 or nil
+    end)
+    sender.raise({ source = "farm", title = "x" })
+    parallel.waitForAny(sender.run, function()
+      while sender.waiting() > 0 do
+        sleep(0.05)
+      end
+    end)
+    t.eq(tries, 2, "sent again once a hub answered")
+    t.eq(sender.waiting(), 0)
+  end)
+
+  t.it("a restarted domain controller resolves what it raised before", function()
+    local import = t.fresh_import()
+    local raised, saves = {}, 0
+    local dc_alerts = import("dc_alerts")
+    local broker = dc_alerts.new(function(fields) raised[#raised + 1] = fields end,
+      function() saves = saves + 1 end)
+    broker.on_report("farm", { problems = { { key = "disk", text = "Full", level = "warn" } } })
+    broker.check_offline({ { hostname = "mine", age = dc_alerts.OFFLINE_SECONDS + 1 } })
+    t.eq(#raised, 2)
+    t.eq(saves, 2, "saved after each change")
+    local saved = textutils.unserialise(textutils.serialise(broker.state()))
+
+    local again = dc_alerts.new(function(fields) raised[#raised + 1] = fields end)
+    again.restore(saved)
+    again.on_report("farm", { problems = {} })
+    t.eq(raised[3].key, "farm/disk", "fixed while the controller was down: resolved")
+    t.eq(raised[3].level, "ok")
+    again.on_report("mine", { problems = {} })
+    t.eq(raised[4].key, "mine/offline")
+    t.eq(raised[4].level, "ok", "and the silent computer is back")
+  end)
+
+  t.it("computers silent since the controller started count as offline later", function()
+    local import = t.fresh_import()
+    local raised = {}
+    local dc_alerts = import("dc_alerts")
+    local now = 0
+    dc_alerts.env.clock = function() return now end
+    local broker = dc_alerts.new(function(fields) raised[#raised + 1] = fields end)
+    local hosts = { { hostname = "quarry" }, { hostname = "old-base", is_stale = true } }
+    broker.check_offline(hosts)
+    t.eq(#raised, 0, "too early to tell")
+    now = dc_alerts.OFFLINE_SECONDS + 1
+    broker.check_offline(hosts)
+    t.eq(#raised, 1, "stale computers are long gone, not raised")
+    t.eq(raised[1].key, "quarry/offline")
+  end)
+
   t.it("the domain controller brokers computers' problems and silence", function()
     local import = t.fresh_import()
     local raised = {}
