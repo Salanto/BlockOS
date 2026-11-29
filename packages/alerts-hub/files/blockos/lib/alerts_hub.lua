@@ -442,6 +442,16 @@ function alerts_hub.new(options)
     }
   end
 
+  -- One alert sits in the active list, the queues and the history at once, and
+  -- textutils.serialise refuses a table that appears twice: each place gets a copy.
+  local function copy(alert)
+    local copied = {}
+    for field, value in pairs(alert) do
+      copied[field] = value
+    end
+    return copied
+  end
+
   --- What has to survive a restart: active alerts (with how long ago each was sent,
   -- since the clock starts again), the queues and the history.
   -- @treturn table
@@ -449,15 +459,23 @@ function alerts_hub.new(options)
     local now = alerts_hub.env.clock()
     local active = {}
     for key, entry in pairs(hub.active) do
-      active[key] = { alert = entry.alert, age = now - entry.sent_at }
+      active[key] = { alert = copy(entry.alert), age = now - entry.sent_at }
     end
     local queues = {}
     for name, status in pairs(hub.status) do
       if status.queue[1] then
-        queues[name] = status.queue
+        local queue = {}
+        for index, entry in ipairs(status.queue) do
+          queue[index] = { alert = copy(entry.alert), attempts = entry.attempts }
+        end
+        queues[name] = queue
       end
     end
-    return { active = active, queues = queues, history = hub.history }
+    local history = {}
+    for index, alert in ipairs(hub.history) do
+      history[index] = copy(alert)
+    end
+    return { active = active, queues = queues, history = history }
   end
 
   --- Take back a saved state (at start). Queues of channels that are gone are dropped.
