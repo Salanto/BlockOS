@@ -50,8 +50,9 @@ end
 -- @treturn string
 function gps_host.off_text(set, located, gap)
   return string.format("GPS check: set to %s, but the other hosts place this computer at"
-    .. " %d %d %d (%.1f blocks off). Moved or mistyped? If several hosts say this, fix the one"
-    .. " that is off the most.", gps_host.format(set), math.floor(located.x + 0.5),
+    .. " %d %d %d (%.1f blocks off). One wrong host throws off the others too: 'gps-host"
+    .. " check' shows which host's answer is off.", gps_host.format(set),
+    math.floor(located.x + 0.5),
     math.floor(located.y + 0.5), math.floor(located.z + 0.5), gap)
 end
 
