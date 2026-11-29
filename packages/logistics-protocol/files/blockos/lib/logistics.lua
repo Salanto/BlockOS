@@ -330,6 +330,63 @@ function logistics.set_storage(config, handle, role, label, pos)
   return true
 end
 
+--- Most entries a chest filter may have.
+logistics.MAX_FILTER = 16
+
+--- Does a chest filter take an item? Entries are item ids (any variant), exact variant
+-- keys or "mod:*" for everything of one mod. No filter takes everything.
+-- @tparam[opt] table filter { entry... }
+-- @tparam string key An item key.
+-- @treturn boolean
+function logistics.filter_accepts(filter, key)
+  if not filter or #filter == 0 then
+    return true
+  end
+  for _, entry in ipairs(filter) do
+    local mod = entry:match("^([%w_%-%.]+):%*$")
+    if mod and logistics.base_item(key):match("^([^:]+):") == mod then
+      return true
+    end
+    if logistics.item_matches(key, entry) then
+      return true
+    end
+  end
+  return false
+end
+
+--- Set a storage chest's rules: which items it takes (filter) and whether it is a hold
+-- chest (keeps what CraftNet holds, out of reach of AE2, terminals and players' hands).
+-- @tparam table config A node config.
+-- @tparam string handle
+-- @tparam[opt] table|boolean filter { entry... }; false clears it
+-- @tparam[opt] boolean hold
+-- @treturn[1] true
+-- @treturn[2] nil
+-- @treturn[2] string error message
+function logistics.set_storage_rules(config, handle, filter, hold)
+  local entry = config.storages[handle] or {}
+  if filter == false then
+    entry.filter = nil
+  elseif filter ~= nil then
+    if type(filter) ~= "table" or #filter == 0 or #filter > logistics.MAX_FILTER then
+      return nil, "a filter lists 1 to " .. logistics.MAX_FILTER .. " items"
+    end
+    local clean = {}
+    for _, item in ipairs(filter) do
+      if type(item) ~= "string" or #item > 128 or not item:find(":") then
+        return nil, "filter entries are item ids (mod:name) or mod:*: " .. tostring(item)
+      end
+      clean[#clean + 1] = item
+    end
+    entry.filter = clean
+  end
+  if hold ~= nil then
+    entry.hold = hold or nil
+  end
+  config.storages[handle] = next(entry) ~= nil and entry or nil
+  return true
+end
+
 -- Case-insensitive matching for names typed by people: an exact match wins,
 -- otherwise the only partial match; several partial matches are ambiguous.
 local function match_one(query, candidates)

@@ -24,23 +24,43 @@ local function holds(inventory, item)
   return inventory.items ~= nil and logistics.count_of(inventory.items, item) > 0
 end
 
--- Storage blocks of the same source, the ones already holding the item first
--- (to top up stacks there), then the rest in their usual order.
-local function storage_targets(inventories, source, item)
-  local holding, others = {}, {}
+local function append(list, more)
+  for _, entry in ipairs(more) do
+    list[#list + 1] = entry
+  end
+  return list
+end
+
+-- Storage blocks of the same source, the ones already holding the item first (to top up
+-- stacks there), then the rest in their usual order.
+--   "store": where an item may go. Chests whose filter names it first, then chests
+--     without a filter; never a filtered chest that does not take it, never a hold chest
+--     (only keep_holds puts items there).
+--   "take": where it may come from. Hold chests last: what is in them is held for
+--     orders, and the hub only lets a caller take held items it is owed.
+local function storage_targets(inventories, source, item, purpose)
+  local groups = { {}, {}, {}, {}, {}, {} }
   for _, inventory in ipairs(inventories) do
     if inventory.role == "storage" and inventory.source == source then
-      if holds(inventory, item) then
-        holding[#holding + 1] = inventory
+      local group = nil
+      if purpose == "store" then
+        if not inventory.hold and logistics.filter_accepts(inventory.filter, item) then
+          group = inventory.filter and 1 or 3
+        end
       else
-        others[#others + 1] = inventory
+        group = inventory.hold and 5 or 1
+      end
+      if group then
+        group = group + (holds(inventory, item) and 0 or 1)
+        groups[group][#groups[group] + 1] = inventory
       end
     end
   end
-  for _, inventory in ipairs(others) do
-    holding[#holding + 1] = inventory
+  local list = {}
+  for _, group in ipairs(groups) do
+    append(list, group)
   end
-  return holding
+  return list
 end
 
 -- Move one input slot into storage. Returns moves made and the first error.
@@ -48,7 +68,7 @@ local function sort_slot(inventories, input, slot, stack, moves_left, on_move)
   local remaining = stack.count
   local moves = 0
   local key = logistics.item_key(stack)
-  for _, target in ipairs(storage_targets(inventories, input.source, key)) do
+  for _, target in ipairs(storage_targets(inventories, input.source, key, "store")) do
     if remaining <= 0 or moves >= moves_left then
       break
     end
@@ -169,7 +189,7 @@ end
 function logistics_sorting.deliver(inventories, item, count, target, on_move, to_slot)
   local output = target
   local moved = 0
-  for _, storage in ipairs(storage_targets(inventories, output.source, item)) do
+  for _, storage in ipairs(storage_targets(inventories, output.source, item, "take")) do
     if moved >= count then
       break
     end
@@ -183,6 +203,57 @@ function logistics_sorting.deliver(inventories, item, count, target, on_move, to
     end
   end
   return { moved = moved, output = output.handle }
+end
+
+--- Keep held items in the hold chests: top them up from the other storage chests to the
+-- counts the controller asked for, and move what is no longer held back out.
+-- @tparam {table...} inventories
+-- @tparam table targets [item] = count to keep in hold chests
+-- @tparam[opt] function on_move
+-- @tparam[opt] number max_moves
+-- @treturn number moves made
+function logistics_sorting.keep_holds(inventories, targets, on_move, max_moves)
+  max_moves = max_moves or logistics_sorting.MAX_MOVES
+  local hold_chests, in_hold = {}, {}
+  for _, inventory in ipairs(inventories) do
+    if inventory.role == "storage" and inventory.hold and can_move(inventory.source) then
+      hold_chests[#hold_chests + 1] = inventory
+      for key, found in pairs(inventory.items or {}) do
+        in_hold[key] = (in_hold[key] or 0) + (type(found) == "table" and found.count or found)
+      end
+    end
+  end
+  local moves = 0
+  for _, chest in ipairs(hold_chests) do
+    -- Top up what is held.
+    for item, want in pairs(targets) do
+      local missing = want - logistics.count_of(in_hold, item)
+      for _, storage in ipairs(storage_targets(inventories, chest.source, item, "take")) do
+        if missing <= 0 or moves >= max_moves or storage.hold then
+          break
+        end
+        if holds(storage, item) then
+          local moved = take_from(storage, chest, item, missing, on_move)
+          moves, missing = moves + 1, missing - moved
+          in_hold[item] = (in_hold[item] or 0) + moved
+        end
+      end
+    end
+    -- Move out what is no longer held (or more than is).
+    for key in pairs(chest.items or {}) do
+      local surplus = logistics.count_of(in_hold, key) - (targets[key]
+        or targets[logistics.base_item(key)] or 0)
+      for _, target in ipairs(storage_targets(inventories, chest.source, key, "store")) do
+        if surplus <= 0 or moves >= max_moves then
+          break
+        end
+        local moved = take_from(chest, target, key, surplus, on_move)
+        moves, surplus = moves + 1, surplus - moved
+        in_hold[key] = (in_hold[key] or 0) - moved
+      end
+    end
+  end
+  return moves
 end
 
 --- Move items into a port, for the controller to carry to another node.
@@ -365,7 +436,8 @@ function logistics_sorting.push_marker(inventories, port_handle, on_move)
     return nil, "no port called " .. tostring(port_handle)
   end
   for _, storage in ipairs(inventories) do
-    if storage.role == "storage" and storage.source == port.source and storage.items then
+    if storage.role == "storage" and not storage.hold and storage.source == port.source
+      and storage.items then
       for item in pairs(storage.items) do
         local moved = take_from(storage, port, item, 1, on_move)
         if moved > 0 then

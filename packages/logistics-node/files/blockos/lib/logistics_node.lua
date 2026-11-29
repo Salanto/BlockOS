@@ -176,6 +176,12 @@ function logistics_node.new(options)
   function node.round()
     local totals, blocks, failures, inventories = logistics_sources.read_all(sources, role_of)
     node.inventories, node.totals, node.sources_read = inventories, totals, blocks
+    -- Chest rules: which items a chest takes, and hold chests.
+    for _, inventory in ipairs(inventories) do
+      local entry = config.storages[inventory.handle]
+      inventory.filter = entry and entry.filter or nil
+      inventory.hold = entry and entry.hold or nil
+    end
     local now = logistics_node.env.clock()
     if now >= node.sort_paused_until then
       local skip_ports = node.ports_held()
@@ -187,6 +193,10 @@ function logistics_node.new(options)
     end
     log_failures(failures)
     pcall(node.flush_port)
+    if node.has_hold() and now >= node.sort_paused_until then
+      node.lock.exclusive(logistics_sorting.keep_holds, inventories, node.hold_targets,
+        record_move, math.floor(logistics_sorting.MAX_MOVES / 2))
+    end
   end
 
   --- Every block found, with role, label and fill from the last read (no extra calls
@@ -204,6 +214,8 @@ function logistics_node.new(options)
         size = fill.size,
         used = fill.used,
         pos = entry and entry.pos,
+        filter = entry and entry.filter,
+        hold = entry and entry.hold,
       }
     end
     -- A re-placed modem gives its chest a new name; the old entry shows up here so it
@@ -263,6 +275,7 @@ function logistics_node.new(options)
       -- What this node can craft and is crafting (logistics-crafting sets node.crafter).
       crafting = node.crafter and node.crafter.summary() or nil,
       kind = node.kind(),
+      hold = node.has_hold() or nil,
     }
     if is_full then
       node.report_bytes = #textutils.serialise(report, { compact = true })
@@ -347,6 +360,30 @@ function logistics_node.new(options)
       end
     end
     return false
+  end
+
+  --- Does this node have a hold chest?
+  -- @treturn boolean
+  function node.has_hold()
+    for _, inventory in ipairs(node.inventories or {}) do
+      if inventory.role == "storage" and inventory.hold then
+        return true
+      end
+    end
+    return false
+  end
+
+  --- What to keep in the hold chests ([item] = count), sent by the controller.
+  node.hold_targets = {}
+  function node.hold_sync(items)
+    local clean = {}
+    for item, count in pairs(type(items) == "table" and items or {}) do
+      if type(item) == "string" and type(count) == "number" and count >= 1 then
+        clean[item] = math.floor(count)
+      end
+    end
+    node.hold_targets = clean
+    return true
   end
 
   --- What this node is: "storage", "combined" (storage and crafting) or "crafting"
@@ -470,12 +507,21 @@ function logistics_node.new(options)
         pos = false
       end
       local ok, set_error = logistics.set_storage(config, handle, change.role, change.label, pos)
+      if ok and (change.filter or change.clear_filter or change.hold ~= nil) then
+        local filter = change.filter
+        if change.clear_filter then
+          filter = false
+        end
+        ok, set_error = logistics.set_storage_rules(config, handle, filter, change.hold)
+      end
       if not ok then
         return nil, set_error
       end
+      local rules = config.storages[handle] or {}
       for _, inventory in ipairs(node.inventories) do
-        if inventory.handle == handle and change.role then
-          inventory.role = change.role
+        if inventory.handle == handle then
+          inventory.role = change.role or inventory.role
+          inventory.filter, inventory.hold = rules.filter, rules.hold
         end
       end
     end

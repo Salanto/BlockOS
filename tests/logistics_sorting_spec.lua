@@ -267,4 +267,60 @@ return function(t)
     logistics.set_storage(config, "storage_b", nil, "Ores")
     t.eq(logistics.find_storage(config, { "storage_a", "storage_b" }, "ores"), "storage_b")
   end)
+  -- The chest rules a node puts on its inventories after each read.
+  local function with_rules(inventories, rules)
+    for _, inventory in ipairs(inventories) do
+      local rule = rules[inventory.handle] or {}
+      inventory.filter, inventory.hold = rule.filter, rule.hold
+    end
+    return inventories
+  end
+
+  t.it("a filtered chest takes only its items, and gets them first", function()
+    local chests, read, sorting, logistics = setup()
+    local _, _, _, inventories = read()
+    with_rules(inventories, { storage_b = { filter = { "dirt" } } })
+    sorting.sort_inputs(inventories)
+    t.eq(count_in(chests.storage_b, "dirt"), 5, "dirt went to its own chest")
+    t.eq(count_in(chests.storage_b, "iron"), 0, "nothing else goes in there")
+    t.eq(count_in(chests.storage_a, "iron"), 30)
+    t.ok(logistics.filter_accepts({ "create:*" }, "create:zinc_ingot"), "mod:* takes a mod")
+    t.ok(not logistics.filter_accepts({ "create:*" }, "minecraft:dirt"))
+    t.ok(logistics.filter_accepts(nil, "minecraft:dirt"), "no filter takes everything")
+  end)
+
+  t.it("hold chests get nothing by sorting, give last, and keep what is held", function()
+    local chests, read, sorting = setup()
+    local _, _, _, inventories = read()
+    with_rules(inventories, { storage_b = { hold = true } })
+    sorting.sort_inputs(inventories)
+    t.eq(next(chests.storage_b.slots), nil, "sorting never fills a hold chest")
+    _, _, _, inventories = read()
+    with_rules(inventories, { storage_b = { hold = true } })
+    sorting.keep_holds(inventories, { iron = 12 })
+    t.eq(count_in(chests.storage_b, "iron"), 12, "the held iron moved into the hold chest")
+    t.eq(count_in(chests.storage_a, "iron"), 18)
+    _, _, _, inventories = read()
+    with_rules(inventories, { storage_b = { hold = true } })
+    local result = sorting.request(inventories, "iron", 20, "out")
+    t.eq(result.moved, 20, "the hub allowed it: the rest came from the hold chest")
+    t.eq(count_in(chests.storage_a, "iron"), 0, "free stock was taken first")
+    t.eq(count_in(chests.storage_b, "iron"), 10)
+    chests.out.slots = {}
+    _, _, _, inventories = read()
+    with_rules(inventories, { storage_b = { hold = true } })
+    sorting.keep_holds(inventories, {})
+    t.eq(count_in(chests.storage_b, "iron"), 0, "no longer held: moved back out")
+    t.eq(count_in(chests.storage_a, "iron"), 10)
+  end)
+
+  t.it("chest rules are checked and kept in the node config", function()
+    local _, _, _, logistics, config = setup()
+    assert(logistics.set_storage_rules(config, "storage_b", { "minecraft:iron_ingot" }, true))
+    t.eq(config.storages.storage_b.filter[1], "minecraft:iron_ingot")
+    t.eq(config.storages.storage_b.hold, true)
+    t.ok(not logistics.set_storage_rules(config, "storage_b", { "iron" }), "needs mod:name")
+    assert(logistics.set_storage_rules(config, "storage_b", false, false))
+    t.eq(config.storages.storage_b, nil, "nothing left: the entry goes")
+  end)
 end

@@ -569,6 +569,45 @@ function logistics_hub_craftnet.attach(hub, internal)
 
   --- One CraftNet round: expand chains, renew or give back leases, push to nodes that do
   -- not ask, deliver finished orders, stop stray jobs, save.
+  -- Hold chests: tell each node that has one how many of each held item to keep there
+  -- (out of reach of AE2, terminals and players). Held items are given to the nodes with
+  -- a hold chest that store them, by name. Sent when it changes, and every minute.
+  local sync_holds
+  local hold_sent = {}
+  function sync_holds(now)
+    local names = {}
+    for name, entry in pairs(hub.nodes) do
+      if entry.report.hold and not internal.is_stale(entry) then
+        names[#names + 1] = name
+      end
+    end
+    table.sort(names)
+    local targets = {}
+    for _, name in ipairs(names) do
+      targets[name] = {}
+    end
+    for item, count in pairs(book.held()) do
+      local left = count
+      for _, name in ipairs(names) do
+        local here = math.min(left, internal.count_on(hub.nodes[name], item))
+        if here > 0 then
+          targets[name][item], left = here, left - here
+        end
+      end
+    end
+    for name, items in pairs(targets) do
+      local key = textutils.serialise(items, { compact = true })
+      local sent = hold_sent[name]
+      if not sent or sent.key ~= key or now - sent.at >= 60 then
+        hold_sent[name] = { key = key, at = now }
+        local entry = hub.nodes[name]
+        if entry.proxy and entry.proxy.hold_sync then
+          defer(function() entry.proxy.hold_sync(items) end)
+        end
+      end
+    end
+  end
+
   function hub.craftnet_tick()
     if hub.is_warming() then
       return
@@ -593,6 +632,7 @@ function logistics_hub_craftnet.attach(hub, internal)
       end
     end
     stop_strays(now)
+    sync_holds(now)
     hub.save_book()
   end
 

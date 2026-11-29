@@ -470,6 +470,14 @@ teaching needed. A second smelting cell anywhere doubles smelting without new re
 only one node (losing it stops that work), which library recipes have no machine yet, and
 which cells no recipe uses.
 
+**Chest filters and hold chests.** `logistics storage filter <chest> <item...>` limits a
+storage chest to some items (`mod:*` takes a whole mod): sorting puts those items there
+first and nothing else goes in; `filter <chest> clear` lifts it. `logistics storage hold
+<chest> on` makes a hold chest: sorting never fills it, the controller keeps there what
+CraftNet holds for orders (made items waiting for the order or the parent recipe that needs
+them), and BlockOS takes from it last. Put hold chests outside AE2, so ME crafting and
+terminals cannot use held items.
+
 **Words.** A *node* is a computer with its own storage cable. A *chest role* says what a
 block is for (storage, input, output, port, machine, recycle, ignore); a *machine block* is
 one with the machine role. A *unit* takes runs: a station, a cell, a producer (a workbench

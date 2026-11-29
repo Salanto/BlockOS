@@ -276,6 +276,9 @@ function logistics_hub_routing.attach(hub, internal)
       pos = change.pos,
       clear_pos = change.clear_pos,
       forget = change.forget,
+      filter = change.filter,
+      clear_filter = change.clear_filter,
+      hold = change.hold,
     })
     if not result then
       return nil, err

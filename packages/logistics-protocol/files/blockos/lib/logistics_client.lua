@@ -34,6 +34,7 @@ logistics_client.REPORT_SCHEMA = {
   pos = { type = "table", optional = true },
   crafting = { type = "table", optional = true }, -- { recipes = {item...}, jobs = {...} }
   kind = { type = "string", optional = true, max = 16 }, -- storage | combined | crafting
+  hold = { type = "boolean", optional = true }, -- it has a hold chest
 }
 
 --- The crafting part of a node's report (logistics-crafter's summary). Every field is
@@ -103,6 +104,9 @@ logistics_client.OPS = {
     pos = { type = "table", optional = true }, -- { x, y, z }: an output becomes a depot
     clear_pos = { type = "boolean", optional = true },
     forget = { type = "boolean", optional = true }, -- drop the entry (missing chests)
+    filter = { type = "table", optional = true }, -- { item id | mod:* ... }
+    clear_filter = { type = "boolean", optional = true },
+    hold = { type = "boolean", optional = true }, -- a hold chest (held items only)
   },
   moves = { since = { type = "number", optional = true } },
   -- `item` is an item id or (part of) its name.
@@ -178,7 +182,12 @@ logistics_client.NODE_OPS = {
     pos = { type = "table", optional = true },
     clear_pos = { type = "boolean", optional = true },
     forget = { type = "boolean", optional = true },
+    filter = { type = "table", optional = true }, -- { item id | mod:* ... }
+    clear_filter = { type = "boolean", optional = true },
+    hold = { type = "boolean", optional = true }, -- a hold chest (held items only)
   } },
+  -- How many of each item to keep in this node's hold chests (what CraftNet holds).
+  hold_sync = { args = { "items" }, schema = { items = { type = "table" } } },
   find_start = { args = { "id" }, timeout = 8, schema = { id = SEARCH } },
   find_finish = { args = { "id" }, timeout = 8, schema = { id = SEARCH } },
   -- `hold` names one crossing: each holds the ports until its own last step.

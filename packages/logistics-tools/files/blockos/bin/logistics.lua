@@ -7,6 +7,8 @@
 --   logistics storage role <chest> storage|input|output|ignore
 --   logistics storage label <chest> <label...>   (nothing removes it)
 --   logistics storage pos <chest> <x y z> | here | clear
+--   logistics storage filter <chest> <item...> | clear   (mod:* for a whole mod)
+--   logistics storage hold <chest> on | off   (a hold chest: what CraftNet holds)
 --                                      an output with a position is a depot
 --   logistics request <item> [count] [output | here]
 --                                      deliver items to an output chest (here: the
@@ -66,6 +68,8 @@ local function print_usage()
   print("       logistics status | alerts | nodes | depots | map")
   print("       logistics storage [list] | role <chest> <role> | label <chest> <label>")
   print("       logistics storage pos <chest> <x y z> | here | clear")
+  print("       logistics storage filter <chest> <item...> | clear")
+  print("       logistics storage hold <chest> on | off")
   print("       logistics request <item> [count] [output chest | here]")
   print("       logistics board <peripheral> [wall|list|craftnet|auto] | off")
   print("       logistics sound note|sound|file <value> [volume] | test")
@@ -292,6 +296,21 @@ local function describe_storage_fill(row)
   return row.is_missing and "missing" or describe_fill(row)
 end
 
+-- The role, with a chest's rules: "storage (hold)", "storage: iron_ingot, create:*".
+local function describe_role(row)
+  if row.hold then
+    return row.role .. " (hold)"
+  end
+  if type(row.filter) == "table" and #row.filter > 0 then
+    local names = {}
+    for _, entry in ipairs(row.filter) do
+      names[#names + 1] = entry:gsub("^minecraft:", "")
+    end
+    return row.role .. ": " .. table.concat(names, ", ")
+  end
+  return row.role
+end
+
 local function show_storages(connection)
   local rows, err = connection.call("storages")
   if not rows then
@@ -301,7 +320,7 @@ local function show_storages(connection)
   ui.table({
     { title = "NODE", key = "node" },
     { title = "CHEST", key = "label" },
-    { title = "ROLE", key = "role" },
+    { title = "ROLE", key = describe_role },
     { title = "FILL", key = describe_storage_fill },
     { title = "NAME", key = "handle" },
   }, rows, function(row) return row.role == "ignore" and "faint" or "text" end)
@@ -328,7 +347,7 @@ local function position_args(call_args, words)
   return call_args
 end
 
-local STORAGE_ACTIONS = { role = true, label = true, pos = true }
+local STORAGE_ACTIONS = { role = true, label = true, pos = true, filter = true, hold = true }
 
 local function change_storage(connection, words)
   local action, chest = words[2], words[3]
@@ -343,6 +362,14 @@ local function change_storage(connection, words)
     call_args.role = words[4]
   elseif action == "label" then
     call_args.label = table.concat(words, " ", 4)
+  elseif action == "filter" then
+    if words[4] == "clear" or words[4] == nil then
+      call_args.clear_filter = true
+    else
+      call_args.filter = { table.unpack(words, 4) }
+    end
+  elseif action == "hold" then
+    call_args.hold = words[4] ~= "off"
   else
     local ok, err = position_args(call_args, words)
     if not ok then
