@@ -320,15 +320,12 @@ local function show_storages(connection)
   }, rows, function(row) return row.role == "ignore" and "faint" or "text" end)
 end
 
--- Everything about one chest: where it is, its role and rules, how full it is.
+-- Everything about one chest: where it is, its role and rules, how full it is, and what
+-- it holds.
 local function show_chest(connection, query)
-  local rows, err = connection.call("storages")
-  if not rows then
-    return fail(err)
-  end
-  local row, find_error = logistics.find_block(rows, query)
+  local row, err = connection.call("inspect", { storage = query })
   if not row then
-    return fail(find_error)
+    return fail(err)
   end
   ui.title("Chest " .. tostring(row.label))
   ui.field("Name", row.node .. "/" .. row.handle, nil, 8)
@@ -336,6 +333,11 @@ local function show_chest(connection, query)
   ui.field("Fill", describe_storage_fill(row), nil, 8)
   if row.pos then
     ui.field("Depot", string.format("%d %d %d", row.pos.x, row.pos.y, row.pos.z), nil, 8)
+  end
+  ui.print(logistics_tool.describe_contents(row, 12))
+  local suggestion = logistics_tool.suggest_label(row)
+  if suggestion and suggestion ~= row.label then
+    ui.print("Label it: logistics chest " .. query .. " label " .. suggestion, "dim")
   end
   ui.print("Change it: logistics chest " .. query .. " role|label|pos|filter|hold ...", "dim")
 end

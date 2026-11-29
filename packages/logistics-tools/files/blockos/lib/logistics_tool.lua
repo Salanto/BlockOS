@@ -26,6 +26,67 @@ function logistics_tool.describe_fill(row)
   return row.used .. "/" .. row.size .. " slots"
 end
 
+--- A label for an inventory from what it holds: its main item (most of what is inside),
+-- else the mod everything comes from ("create items"), else nothing.
+-- @tparam table info From the inspect op: { items = { { item, label, count } }, total }.
+-- @treturn string|nil
+function logistics_tool.suggest_label(info)
+  local items = info.items or {}
+  if #items == 0 then
+    return nil
+  end
+  if #items == 1 or items[1].count >= (info.total or 0) * 0.6 then
+    return items[1].label
+  end
+  local mod = items[1].item:match("^([^:]+):")
+  for _, entry in ipairs(items) do
+    if entry.item:match("^([^:]+):") ~= mod then
+      return nil
+    end
+  end
+  return mod and (mod .. " items") or nil
+end
+
+--- What an inventory holds, as one short text for a card ("640 Iron Ingot, ...").
+-- @tparam table info From the inspect op.
+-- @tparam[opt] number most Items named before "+N more" (default 6).
+-- @treturn string
+function logistics_tool.describe_contents(info, most)
+  local items = info.items or {}
+  if #items == 0 then
+    return "Empty."
+  end
+  most = most or 6
+  local parts = {}
+  for index = 1, math.min(most, #items) do
+    parts[index] = items[index].count .. " " .. items[index].label
+  end
+  local more = (info.kinds or #items) - #parts
+  local text = string.format("Holds %d kind(s), %d item(s): %s", info.kinds or #items,
+    info.total or 0, table.concat(parts, ", "))
+  return more > 0 and (text .. ", +" .. more .. " more") or text
+end
+
+--- A filter from what an inventory holds: the items ticked, and "mod:*" for mods ticked.
+-- @tparam table choices { { item = id } | { mod = name } }
+-- @tparam table ticked [index] = true
+-- @treturn table filter entries (at most logistics.MAX_FILTER)
+-- @treturn boolean whether some had to be left out
+function logistics_tool.filter_from(choices, ticked)
+  local filter = {}
+  for index, choice in ipairs(choices) do
+    if ticked[index] then
+      filter[#filter + 1] = choice.mod and (choice.mod .. ":*") or choice.item
+    end
+  end
+  local most = import("logistics").MAX_FILTER
+  local is_cut = #filter > most
+  while #filter > most do
+    table.remove(filter)
+  end
+  return filter, is_cut
+end
+
 function logistics_tool.describe_request(result, count)
   local text = string.format("Moved %d of %d %s to %s.", result.moved, count,
     tostring(result.label), tostring(result.output))
@@ -305,6 +366,94 @@ function logistics_tool.run(connection)
     end
   end
 
+  -- An inventory's card: what it holds, its role and rules, and actions that start from
+  -- the contents (a label from the main item, a filter ticked from what is inside).
+  local ROLE_CHOICES = { "storage", "input", "output", "ignore", "port", "machine", "recycle" }
+
+  local function filter_from_contents(row, info)
+    local choices, items, mods = {}, {}, {}
+    for _, entry in ipairs(info.items or {}) do
+      choices[#choices + 1] = { item = entry.item }
+      items[#items + 1] = { label = entry.label, detail = entry.item, is_checked = true }
+      local mod = entry.item:match("^([^:]+):")
+      if mod and not mods[mod] then
+        mods[mod] = true
+      end
+    end
+    for mod in pairs(mods) do
+      choices[#choices + 1] = { mod = mod }
+      items[#items + 1] = { label = "everything from " .. mod, detail = mod .. ":*" }
+    end
+    if #choices == 0 then
+      return set_message("It is empty: put in what belongs there first.", "warn")
+    end
+    local ticked = ui.checklist({ title = "Filter for " .. row.label,
+      text = "Only the ticked items go into it (sorting puts them there first).",
+      items = items })
+    if not ticked then
+      return
+    end
+    local filter, is_cut = logistics_tool.filter_from(choices, ticked)
+    if #filter == 0 then
+      return set_message("Nothing ticked: the filter is unchanged.", "dim")
+    end
+    run("set_storage", { storage = storage_ref(row), filter = filter },
+      is_cut and "Filter set (the first " .. #filter .. " items only)." or "Filter set.")
+  end
+
+  local function inventory_card(row)
+    while true do
+      local info, err = connection.call("inspect", { storage = storage_ref(row) })
+      if not info then
+        return set_message(err, "error")
+      end
+      row = info
+      local rules = info.hold and ", hold chest" or ""
+      if type(info.filter) == "table" and #info.filter > 0 then
+        rules = rules .. ", filter: " .. table.concat(info.filter, " ")
+      end
+      local text = string.format("%s on %s: %s%s, %s.\n%s", info.handle, info.node, info.role,
+        rules, describe_fill(info), logistics_tool.describe_contents(info))
+      local suggestion = logistics_tool.suggest_label(info)
+      local labels, actions = {}, {}
+      local function action(label, fn)
+        labels[#labels + 1] = label
+        actions[#actions + 1] = fn
+      end
+      if suggestion and suggestion ~= info.label then
+        action("Label it \"" .. suggestion .. "\"", function()
+          run("set_storage", { storage = storage_ref(row), label = suggestion }, "Label set.")
+        end)
+      end
+      action("Type a label", function() set_label(row) end)
+      action("Role (now " .. info.role .. ")", function()
+        local choice = ui.menu({ title = "Role of " .. info.label, items = ROLE_CHOICES })
+        set_role(row, ROLE_CHOICES[choice])
+      end)
+      if info.role == "storage" then
+        action("Filter: choose from what is inside", function()
+          filter_from_contents(row, info)
+        end)
+        if type(info.filter) == "table" and #info.filter > 0 then
+          action("Clear the filter", function()
+            run("set_storage", { storage = storage_ref(row), clear_filter = true },
+              "Filter cleared.")
+          end)
+        end
+        action(info.hold and "Hold chest: turn off" or "Hold chest: turn on", function()
+          run("set_storage", { storage = storage_ref(row), hold = not info.hold },
+            info.hold and "No longer a hold chest." or "Now a hold chest.")
+        end)
+      end
+      action("Done", nil)
+      local choice = ui.menu({ title = "Inventory " .. info.label, text = text, items = labels })
+      if not actions[choice] then
+        return
+      end
+      actions[choice]()
+    end
+  end
+
   -- Find a chest by dropping an item into it: whichever block's contents
   -- changed meanwhile is the one. Sorting pauses meanwhile, so the input
   -- chest and its targets do not change on their own.
@@ -329,14 +478,8 @@ function logistics_tool.run(connection)
       end
       row = changed[ui.menu({ title = "Several chests changed", items = names })]
     end
-    local actions = { "Set label", "Storage", "Input", "Output", "Ignore", "Port", "Machine",
-      "Recycle", "Cancel" }
-    local choice = ui.menu({ title = "Found " .. row.label, items = actions })
-    if choice == 1 then
-      set_label(row)
-    elseif choice <= 8 then
-      set_role(row, actions[choice]:lower())
-    end
+    -- Show what it holds, so naming it and choosing its role and filter is easy.
+    inventory_card(row)
   end
 
   -- An output with a position is a depot: requests "near" a place go to the nearest.
@@ -396,9 +539,15 @@ function logistics_tool.run(connection)
         ui.row_meter(y, free_x, width, row.used / row.size)
       end
     end,
-    hints = { { "m", "Map" }, { "f", "Find" }, { "l", "Label" }, { "s/i/o/x/t/c/y", "Role" },
-      { "p", "Position" }, { "d", "Forget" } },
+    hints = { { "Enter", "Open" }, { "f", "Find" }, { "m", "Map" }, { "l", "Label" },
+      { "s/i/o/x/t/c/y", "Role" }, { "p", "Position" }, { "d", "Forget" } },
     keys = {
+      enter = function(row)
+        if row.is_missing then
+          return set_message("It is missing: nothing to show (d forgets it).", "warn")
+        end
+        inventory_card(row)
+      end,
       m = function() logistics_tool.show_map(connection) end,
       f = find_chest,
       l = set_label,

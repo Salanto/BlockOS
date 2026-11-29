@@ -245,6 +245,20 @@ return function(t)
     t.eq(machines_only.report().kind, "crafting", "nodes say what they are")
   end)
 
+  t.it("a node shows what one inventory holds, most first, for identifying it", function()
+    local _, api_for = new_world()
+    local node = new_node(api_for("a"), { chest_1 = "storage", chest_2 = "port" },
+      function() return 0 end)
+    node.round()
+    local info = assert(node.inspect("chest_1"))
+    t.eq(info.kinds, 1)
+    t.eq(info.total, 50)
+    t.eq(info.items[1].item, "iron")
+    t.eq(info.items[1].count, 50)
+    t.ok(info.items[1].label, "with a label")
+    t.ok(not node.inspect("chest_9"), "an unknown block is an error")
+  end)
+
   t.it("a crafting-only node sends results home through its port", function()
     local chests, api_for = new_world()
     local now = 0

@@ -502,6 +502,13 @@ is in stock comes now, the rest is made after a yes.
 Then on any computer: `logistics node forget <node>`. Forgetting a node whose computer
 still runs logistics-node does nothing lasting: its next report brings it back.
 
+**Identifying inventories.** Find a chest (Storage tab, `f`: drop any item into it) or press
+Enter on any row of the Storage tab and its card opens: what it holds (the biggest first),
+its role, rules and fill. From there: label it after what is inside (it suggests the main
+item, or "create items" when everything is from one mod), set its role, tick its filter
+from the items inside (or a whole mod), or make it a hold chest. `logistics chest <chest>`
+prints the same contents.
+
 **Chest filters and hold chests.** `logistics chest <chest> filter <item...>` limits a
 storage chest to some items (`mod:*` takes a whole mod): sorting puts those items there
 first and nothing else goes in; `chest <chest> filter clear` lifts it. `logistics chest

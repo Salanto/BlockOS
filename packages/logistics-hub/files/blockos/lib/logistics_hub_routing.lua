@@ -334,6 +334,31 @@ function logistics_hub_routing.attach(hub, internal)
   -- crafter when its own storage lacks it). Needs ports.
   -- @tparam[opt] function visible Which nodes may give (not other players' private
   --   nodes).
+  --- One inventory as the Storage list shows it, plus what it holds (node.inspect).
+  -- @tparam table row A row of hub.list_storages.
+  -- @treturn[1] table the row's fields plus items, kinds, total
+  -- @treturn[2] nil
+  -- @treturn[2] string error message
+  function hub.inspect(row)
+    local entry = hub.nodes[row.node]
+    if not entry or not entry.proxy or not entry.proxy.inspect then
+      return nil, "node " .. tostring(row.node) .. " cannot show its inventories"
+    end
+    if is_stale(entry) then
+      return nil, "node " .. row.node .. " is not answering (unloaded chunk?)"
+    end
+    local found, err = entry.proxy.inspect(row.handle)
+    if not found then
+      return nil, err
+    end
+    for key, value in pairs(row) do
+      if found[key] == nil then
+        found[key] = value
+      end
+    end
+    return found
+  end
+
   -- A node that can take items into storage (not a crafting-only node).
   local function stores(name)
     local entry = hub.nodes[name]

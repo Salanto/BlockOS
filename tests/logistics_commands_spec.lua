@@ -86,4 +86,23 @@ return function(t)
     t.ok(pcall(cli.recipe, { "recipe", IRON }))
     t.ok(pcall(cli.machines, { "machines", "scan" }, function() return nil end))
   end)
+  t.it("an inventory card suggests a label and builds a filter from the contents", function()
+    local tool = t.fresh_import()("logistics_tool")
+    local mostly_iron = { total = 100, kinds = 2, items = {
+      { item = IRON, label = "Iron Ingot", count = 90 },
+      { item = "minecraft:gold_ingot", label = "Gold Ingot", count = 10 } } }
+    t.eq(tool.suggest_label(mostly_iron), "Iron Ingot", "the main item")
+    local create = { total = 30, kinds = 3, items = {
+      { item = "create:zinc_ingot", label = "Zinc Ingot", count = 10 },
+      { item = "create:brass_ingot", label = "Brass Ingot", count = 10 },
+      { item = "create:andesite_alloy", label = "Andesite Alloy", count = 10 } } }
+    t.eq(tool.suggest_label(create), "create items", "one mod")
+    t.eq(tool.suggest_label({ total = 0, items = {} }), nil)
+    t.ok(tool.describe_contents(mostly_iron):find("90 Iron Ingot, 10 Gold Ingot", 1, true))
+    t.eq(tool.describe_contents({ items = {} }), "Empty.")
+    t.ok(tool.describe_contents(create, 1):find("+2 more", 1, true))
+    local filter = tool.filter_from({ { item = IRON }, { item = "minecraft:gold_ingot" },
+      { mod = "create" } }, { [1] = true, [3] = true })
+    t.eq(table.concat(filter, " "), IRON .. " create:*")
+  end)
 end

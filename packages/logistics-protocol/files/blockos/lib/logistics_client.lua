@@ -109,6 +109,8 @@ logistics_client.OPS = {
     hold = { type = "boolean", optional = true }, -- a hold chest (held items only)
   },
   moves = { since = { type = "number", optional = true } },
+  -- One inventory and what it holds (node/name, name or label).
+  inspect = { storage = { type = "string", max = 96 } },
   -- `item` is an item id or (part of) its name.
   -- `near` { x, y, z }: deliver to the nearest depot (for turtles and pockets).
   request = {
@@ -159,7 +161,7 @@ logistics_client.AUDIENCE = {
   order_status = "player", order_cancel = "player", order_resume = "player",
   library = "player", capabilities = "player", depots = "player",
   subscribe_moves = "player", find_start = "player", find_finish = "player",
-  request = "player", outputs = "player",
+  request = "player", outputs = "player", inspect = "player",
   watch = "admin", unwatch = "admin", watch_all = "admin", settings = "admin",
   forget_node = "admin", set_storage = "admin", import_levels = "admin",
   library_set = "admin", library_del = "admin", path_order = "admin", test_sound = "admin",
@@ -186,6 +188,8 @@ logistics_client.NODE_OPS = {
     clear_filter = { type = "boolean", optional = true },
     hold = { type = "boolean", optional = true }, -- a hold chest (held items only)
   } },
+  -- What one inventory holds (identifying it), read-only.
+  inspect = { args = { "storage" }, timeout = 8, schema = { storage = BLOCK } },
   -- How many of each item to keep in this node's hold chests (what CraftNet holds).
   hold_sync = { args = { "items" }, schema = { items = { type = "table" } } },
   find_start = { args = { "id" }, timeout = 8, schema = { id = SEARCH } },

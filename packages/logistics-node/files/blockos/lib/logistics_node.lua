@@ -30,6 +30,8 @@ local logistics_node = {}
 
 --- Seconds between attempts to send what waits in a crafting-only node's port home.
 logistics_node.FLUSH_SECONDS = 30
+--- Most item kinds an inventory card lists (the biggest first).
+logistics_node.INSPECT_ITEMS = 32
 
 --- Moves kept for the next report (the rest are dropped; they are only animations).
 logistics_node.MAX_MOVES = 50
@@ -322,6 +324,49 @@ function logistics_node.new(options)
           items[key] = (items[key] or 0) + stack.count
         end
         return items
+      end
+    end
+    return nil, "no block called " .. tostring(handle)
+  end
+
+  --- What one inventory holds, with labels, most first (for identifying it: naming it,
+  -- choosing its role and filter from what is inside). Read-only.
+  -- @tparam string handle
+  -- @treturn[1] table { items = { { item, label, count } } (at most INSPECT_ITEMS),
+  --   kinds, total, fill = { used, size } }
+  -- @treturn[2] nil
+  -- @treturn[2] string error message
+  function node.inspect(handle)
+    for _, inventory in ipairs(node.inventories or {}) do
+      if inventory.handle == handle then
+        local source = inventory.source
+        local ok, items, fill
+        if type(source.read) == "function" then
+          ok, items, fill = pcall(source.read, handle)
+        else
+          ok, items = pcall(node.contents, handle)
+        end
+        if not ok or not items then
+          return nil, tostring(items or "it could not be read")
+        end
+        local list, total = {}, 0
+        for key, found in pairs(items) do
+          local count = type(found) == "table" and found.count or found
+          local label = type(found) == "table" and found.label or nil
+          list[#list + 1] = { item = key, label = label or key, count = count }
+          total = total + count
+        end
+        table.sort(list, function(a, b)
+          if a.count ~= b.count then
+            return a.count > b.count
+          end
+          return a.item < b.item
+        end)
+        local kinds = #list
+        while #list > logistics_node.INSPECT_ITEMS do
+          table.remove(list)
+        end
+        return { items = list, kinds = kinds, total = total, fill = fill }
       end
     end
     return nil, "no block called " .. tostring(handle)

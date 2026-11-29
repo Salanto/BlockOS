@@ -516,6 +516,15 @@ function logistics_handlers.new(hub)
     end)
   end)
 
+  -- One inventory and its contents, for identifying it (any player).
+  handlers.inspect = with_args(ARGS.inspect, user_op(function(_, args, visible)
+    local row, err = logistics.find_block(hub.list_storages(visible), args.storage)
+    if not row then
+      return nil, err
+    end
+    return hub.inspect(row)
+  end))
+
   handlers.request = with_args(ARGS.request, user_op(function(_, args, visible)
     local totals = hub.totals(visible)
     local item, item_error = logistics.find_item(totals, args.item)
