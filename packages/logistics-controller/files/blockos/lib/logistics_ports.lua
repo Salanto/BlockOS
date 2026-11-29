@@ -303,6 +303,24 @@ function logistics_ports.new(config, save)
       end
       return { moved = carried }
     end
+    -- Into the other node's storage (logistics tidy): out of the sender's storage, left in
+    -- the receiver's port, which its next round sorts (into its filtered chests first). The
+    -- receiver's port is not held: it may sort as soon as the items arrive.
+    if opts.into_storage then
+      local hold = string.format("t%d-%d", math.random(0, 0x7fffffff), os.epoch("utc"))
+      local sent, send_error = from_entry.proxy.to_port(item, count, from_handle, hold)
+      if not sent then
+        return nil, send_error
+      end
+      if (sent.moved or 0) == 0 then
+        return nil, "node " .. from_entry.name .. " could not fill its port"
+      end
+      local carried = carry(from_main, to_main, item, sent.moved)
+      if carried == 0 then
+        return nil, "the port of " .. to_entry.name .. " is full"
+      end
+      return { moved = carried, seq = sent.seq }
+    end
     -- Each crossing holds the ports under its own name until its last step.
     local hold = string.format("x%d-%d", math.random(0, 0x7fffffff), os.epoch("utc"))
     to_entry.proxy.port_hold(nil, hold)

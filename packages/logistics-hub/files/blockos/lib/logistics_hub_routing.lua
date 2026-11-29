@@ -399,6 +399,77 @@ function logistics_hub_routing.attach(hub, internal)
     return best
   end
 
+  --- Tidy the network (logistics tidy): every node moves what its plain storage chests
+  -- hold into its own filtered chests, and stock a node has no filtered chest for moves
+  -- to a node that has one (through the ports, left in its port to be sorted there). Items
+  -- kept for crafting orders in hold chests stay. The plan comes back at once; the moving
+  -- runs in the background (options.defer), so it never runs into a timeout.
+  -- @tparam[opt] function visible Which nodes the caller may touch.
+  -- @treturn table { nodes = { name... }, moves = { { item, label, from, to, count } } }
+  function hub.tidy(visible)
+    local plan = { nodes = {}, moves = {} }
+    local names = hub.node_names(visible)
+    for _, name in ipairs(names) do
+      local entry = hub.nodes[name]
+      if stores(name) then
+        for _, block in ipairs(entry.report.blocks or {}) do
+          if block.role == "storage" and type(block.filter) == "table" and #block.filter > 0 then
+            plan.nodes[#plan.nodes + 1] = name
+            break
+          end
+        end
+      end
+    end
+    local can_cross = options.transfer ~= nil
+    for _, name in ipairs(can_cross and names or {}) do
+      local held = (hub.hold_targets or {})[name] or {}
+      for item, found in pairs(stores(name) and hub.nodes[name].report.totals or {}) do
+        if not filters_for(name, item) then
+          local home = nil
+          for _, other in ipairs(names) do
+            if other ~= name and stores(other) and filters_for(other, item) then
+              home = home or other
+            end
+          end
+          local count = (found.count or 0) - (held[item] or 0)
+          if home and count > 0 then
+            plan.moves[#plan.moves + 1] = { item = item, label = found.label or item,
+              from = name, to = home, count = count }
+          end
+        end
+      end
+    end
+    table.sort(plan.moves, function(a, b) return a.count > b.count end)
+    local run = options.defer or function(work) work() end
+    run(function()
+      for _, name in ipairs(plan.nodes) do
+        local entry = hub.nodes[name]
+        local ok, err = pcall(function() return entry.proxy.tidy() end)
+        if not ok then
+          log("tidy on %s: %s", name, tostring(err))
+        end
+      end
+      for _, move in ipairs(plan.moves) do
+        local left = move.count
+        -- A port holds a few stacks at a time: cross again until done or stuck.
+        for _ = 1, 32 do
+          if left <= 0 then
+            break
+          end
+          local result, err = options.transfer(hub.nodes[move.from], hub.nodes[move.to],
+            move.item, left, nil, { into_storage = true })
+          if not result or (result.moved or 0) == 0 then
+            log("tidy %s from %s to %s: %s", move.item, move.from, move.to, tostring(err))
+            break
+          end
+          record_crossing(move.from, move.to, move.item, result.moved)
+          left = left - result.moved
+        end
+      end
+    end)
+    return plan
+  end
+
   --- The filters of storage chests on every node but `name` (what its inputs send away).
   -- @tparam string name
   -- @treturn {string...}

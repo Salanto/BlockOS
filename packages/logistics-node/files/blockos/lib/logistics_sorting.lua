@@ -324,6 +324,34 @@ function logistics_sorting.keep_holds(inventories, targets, on_move, max_moves)
   return moves
 end
 
+--- Tidy: move what plain storage chests hold into this node's filtered chests that take
+-- it (`logistics tidy`). Hold chests and second halves of double chests are left alone.
+-- @tparam {table...} inventories
+-- @tparam[opt] function on_move
+-- @tparam[opt] number max_moves
+-- @treturn number items moved
+function logistics_sorting.tidy(inventories, on_move, max_moves)
+  max_moves = max_moves or logistics_sorting.MAX_MOVES
+  local moves, moved_total = 0, 0
+  for _, chest in ipairs(inventories) do
+    local is_plain = chest.role == "storage" and not chest.filter and not chest.hold
+      and not chest.twin_of and can_move(chest.source)
+    for key, found in pairs(is_plain and chest.items or {}) do
+      local left = type(found) == "table" and found.count or found
+      for _, target in ipairs(storage_targets(inventories, chest.source, key, "store")) do
+        if moves >= max_moves or left <= 0 then
+          break
+        end
+        if target.filter and target ~= chest then
+          local moved = take_from(chest, target, key, left, on_move)
+          moves, moved_total, left = moves + 1, moved_total + moved, left - moved
+        end
+      end
+    end
+  end
+  return moved_total
+end
+
 --- Move items into a port, for the controller to carry to another node.
 -- @treturn[1] table { moved, output }
 -- @treturn[2] nil

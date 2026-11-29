@@ -433,6 +433,14 @@ function logistics_node.new(options)
     return false
   end
 
+  --- Tidy this node: plain storage chests into its filtered chests (logistics tidy).
+  -- @treturn table { moved }
+  function node.tidy()
+    local moved = node.lock.exclusive(logistics_sorting.tidy, node.inventories or {},
+      record_move, 4 * logistics_sorting.MAX_MOVES)
+    return { moved = moved }
+  end
+
   --- Filters of storage chests on other nodes ({ entry... }), sent by the controller: an
   -- item they take, and no chest here filters for, goes there from this node's inputs.
   node.away_filters = {}

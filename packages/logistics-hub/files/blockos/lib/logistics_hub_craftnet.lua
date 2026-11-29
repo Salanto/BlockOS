@@ -621,6 +621,7 @@ function logistics_hub_craftnet.attach(hub, internal)
         end
       end
     end
+    hub.hold_targets = targets -- what each node keeps in its hold chests (tidy leaves it)
     for name, items in pairs(targets) do
       local key = textutils.serialise(items, { compact = true })
       local sent = hold_sent[name]

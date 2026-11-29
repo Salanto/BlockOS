@@ -784,4 +784,36 @@ return function(t)
     t.eq(table.concat(hub.filters_elsewhere("node01"), ","), IRON, "what node01 sends away")
     t.eq(#hub.filters_elsewhere("storage-color"), 0, "nothing for the node with the filter")
   end)
+  t.it("tidy: plain chests into filtered ones, and stock to the node with the filter",
+    function()
+      local import = t.fresh_import()
+      import("roles").env.is_joined = function() return false end
+      import("logistics_alarms").env.broadcast = function() end
+      local IRON = "minecraft:iron_ingot"
+      local crossed, tidied = {}, {}
+      local hub = import("logistics_hub").new({ config = {}, save = function() return true end,
+        transfer = function(from, to, item, count, output, opts)
+          crossed[#crossed + 1] = { from = from.name, to = to.name, item = item, count = count,
+            output = output, into_storage = opts and opts.into_storage }
+          return { moved = count }
+        end })
+      local function proxy(name)
+        return { tidy = function() tidied[#tidied + 1] = name return { moved = 0 } end }
+      end
+      hub.update("node01", { totals = { [IRON] = { count = 120, label = "Iron" } },
+        blocks = { { handle = "chest_1", role = "storage" } }, poll_seconds = 1000,
+        kind = "storage" }, proxy("node01"))
+      hub.update("storage-color", { totals = {}, poll_seconds = 1000, kind = "storage",
+        blocks = { { handle = "chest_9", role = "storage", filter = { IRON } } } },
+        proxy("storage-color"))
+      local plan = hub.tidy()
+      t.eq(plan.nodes[1], "storage-color", "the node with a filtered chest tidies itself")
+      t.eq(plan.moves[1].from, "node01")
+      t.eq(plan.moves[1].to, "storage-color")
+      t.eq(plan.moves[1].count, 120)
+      t.eq(tidied[1], "storage-color")
+      t.eq(crossed[1].count, 120, "carried")
+      t.eq(crossed[1].into_storage, true, "left in its port to be sorted there")
+      t.eq(crossed[1].output, nil)
+    end)
 end

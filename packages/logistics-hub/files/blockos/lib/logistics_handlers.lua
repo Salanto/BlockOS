@@ -516,6 +516,12 @@ function logistics_handlers.new(hub)
     end)
   end)
 
+  -- Tidy: filtered chests get what belongs in them, across the network (any player; only
+  -- the nodes the caller sees).
+  handlers.tidy = user_op(function(_, _, visible)
+    return hub.tidy(visible)
+  end)
+
   -- One inventory and its contents, for identifying it (any player).
   handlers.inspect = with_args(ARGS.inspect, user_op(function(_, args, visible)
     local row, err = logistics.find_block(hub.list_storages(visible), args.storage)

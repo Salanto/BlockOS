@@ -161,7 +161,7 @@ logistics_client.AUDIENCE = {
   order_status = "player", order_cancel = "player", order_resume = "player",
   library = "player", capabilities = "player", depots = "player",
   subscribe_moves = "player", find_start = "player", find_finish = "player",
-  request = "player", outputs = "player", inspect = "player",
+  request = "player", outputs = "player", inspect = "player", tidy = "player",
   watch = "admin", unwatch = "admin", watch_all = "admin", settings = "admin",
   forget_node = "admin", set_storage = "admin", import_levels = "admin",
   library_set = "admin", library_del = "admin", path_order = "admin", test_sound = "admin",
@@ -190,6 +190,8 @@ logistics_client.NODE_OPS = {
   } },
   -- What one inventory holds (identifying it), read-only.
   inspect = { args = { "storage" }, timeout = 8, schema = { storage = BLOCK } },
+  -- Move what plain storage chests hold into the node's filtered chests (logistics tidy).
+  tidy = { args = {}, once = true, timeout = 30, schema = {} },
   -- The filters of storage chests on other nodes: items they take go there from inputs.
   away_sync = { args = { "items" }, schema = { items = { type = "table" } } },
   -- How many of each item to keep in this node's hold chests (what CraftNet holds).

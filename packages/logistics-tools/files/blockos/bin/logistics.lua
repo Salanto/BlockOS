@@ -68,6 +68,7 @@ local function print_usage()
   print("                 (from stock; what is missing is made after you say yes)")
   print("       logistics orders | order show|cancel|resume <id> | order <item> [n]")
   print("       logistics chests | chest <chest> [role|label|pos|filter|hold ...]")
+  print("       logistics tidy     filtered chests get what belongs in them, everywhere")
   print("       logistics machines [scan]   machines, busy/slots; scan sets them up")
   print("       logistics recipes | recipe <item> [teach|edit|remove|...]")
   print("       logistics cell ... | library ...   (cells and the shared recipes)")
@@ -319,6 +320,26 @@ local function show_storages(connection)
     { title = "FILL", key = describe_storage_fill },
     { title = "NAME", key = "handle" },
   }, rows, function(row) return row.role == "ignore" and "faint" or "text" end)
+end
+
+-- logistics tidy: filtered chests get what belongs in them, across the network.
+local function tidy(connection)
+  local plan, err = connection.call("tidy")
+  if not plan then
+    return fail(err)
+  end
+  if #plan.nodes == 0 and #plan.moves == 0 then
+    ui.print("Nothing to tidy: no filtered chest is missing anything stored elsewhere.", "ok")
+    return
+  end
+  ui.title("Tidying")
+  if #plan.nodes > 0 then
+    ui.print("On " .. table.concat(plan.nodes, ", ") .. ": plain chests into the filtered ones.")
+  end
+  for _, move in ipairs(plan.moves) do
+    ui.print(string.format("%d %s: %s -> %s", move.count, move.label, move.from, move.to))
+  end
+  ui.print("It runs in the background (crossings through the ports); watch the map.", "dim")
 end
 
 -- Everything about one chest: where it is, its role and rules, how full it is, and what
@@ -590,6 +611,7 @@ local REMOTE_COMMANDS = {
   set = true,
   chests = true,
   chest = true,
+  tidy = true,
   map = true,
   levels = true,
   node = true,
@@ -706,6 +728,8 @@ elseif command == nil or REMOTE_COMMANDS[command] then
     set_sound(connection, options.words[3], options.words[4], options.words[5])
   elseif command == "map" then
     logistics_tool.show_map(connection)
+  elseif command == "tidy" then
+    tidy(connection)
   elseif command == "chests" then
     show_storages(connection)
   elseif command == "chest" and options.words[2] and not options.words[3] then

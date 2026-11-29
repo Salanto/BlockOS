@@ -556,7 +556,10 @@ terminals cannot use held items.
 Filtered chests win across the whole network: an item dropped into any node's input goes
 to a node with a filtered chest for it (through the ports, so they must be paired), unless
 the node it came in on has one itself. Without a filtered chest anywhere it stays on its
-own node, as before.
+own node, as before. For what is already stored, `logistics tidy` moves it: every node
+puts what its plain chests hold into its filtered chests, and stock a node has no filtered
+chest for goes to the node that has one (through the ports). It prints what it will move
+and works in the background; items held for crafting orders stay where they are.
 
 **The ME system (`logistics-me`).** Install `logistics-me` on a node whose storage
 network has an Advanced Peripherals ME Bridge: the whole ME system becomes one storage block
