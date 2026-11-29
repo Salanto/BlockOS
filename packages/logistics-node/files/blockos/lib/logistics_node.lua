@@ -290,7 +290,7 @@ function logistics_node.new(options)
     return result, err
   end
 
-  --- What is in a block right now: [item] = count (read live, not from the round).
+  --- What is in a block right now: [item key] = count (read live, not from the round).
   function node.contents(handle)
     for _, inventory in ipairs(node.inventories) do
       if inventory.handle == handle and type(inventory.source.list) == "function" then
@@ -300,7 +300,8 @@ function logistics_node.new(options)
         end
         local items = {}
         for _, stack in pairs(slots) do
-          items[stack.name] = (items[stack.name] or 0) + stack.count
+          local key = logistics.item_key(stack)
+          items[key] = (items[key] or 0) + stack.count
         end
         return items
       end
@@ -339,8 +340,7 @@ function logistics_node.new(options)
 
   --- Stored count of an item (from the last round, lowered by what left since).
   function node.stored(item)
-    local found = node.totals[item]
-    return found and found.count or 0
+    return logistics.count_of(node.totals or {}, item)
   end
 
   --- The machine blocks of this node.

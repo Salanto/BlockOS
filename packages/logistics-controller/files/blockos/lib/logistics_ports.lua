@@ -18,6 +18,8 @@
 -- wrong: it is dropped and done again.
 -- @module logistics_ports
 
+local logistics = import("logistics")
+
 local logistics_ports = {}
 
 --- Seconds before a failed pairing is tried again.
@@ -46,7 +48,7 @@ local function main_counts(item, skip)
       if ok and slots then
         local count = 0
         for _, stack in pairs(slots) do
-          if stack.name == item then
+          if logistics.item_matches(logistics.item_key(stack), item) then
             count = count + stack.count
           end
         end
@@ -69,7 +71,7 @@ local function carry(from, to, item, count)
     if moved >= count then
       break
     end
-    if stack.name == item then
+    if logistics.item_matches(logistics.item_key(stack), item) then
       local ok, pushed = pcall(source.pushItems, to, slot, count - moved)
       if not ok or (pushed or 0) == 0 then
         break
@@ -161,7 +163,7 @@ function logistics_ports.new(config, save)
       for name, count in pairs(main_counts(marked.item, skip)) do
         local had = 0
         for _, stack in pairs(before[name] or {}) do
-          if stack.name == marked.item then
+          if logistics.item_matches(logistics.item_key(stack), marked.item) then
             had = had + stack.count
           end
         end

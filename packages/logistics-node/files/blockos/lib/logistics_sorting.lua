@@ -8,6 +8,8 @@
 -- work per round is capped.
 -- @module logistics_sorting
 
+local logistics = import("logistics")
+
 local logistics_sorting = {}
 
 --- At most this many moves per sorting round (each takes about a tick).
@@ -17,13 +19,18 @@ local function can_move(source)
   return type(source.list) == "function" and type(source.push) == "function"
 end
 
+-- Does a block (as last read) hold the item: a key, or a plain id for any variant?
+local function holds(inventory, item)
+  return inventory.items ~= nil and logistics.count_of(inventory.items, item) > 0
+end
+
 -- Storage blocks of the same source, the ones already holding the item first
 -- (to top up stacks there), then the rest in their usual order.
 local function storage_targets(inventories, source, item)
   local holding, others = {}, {}
   for _, inventory in ipairs(inventories) do
     if inventory.role == "storage" and inventory.source == source then
-      if inventory.items and inventory.items[item] then
+      if holds(inventory, item) then
         holding[#holding + 1] = inventory
       else
         others[#others + 1] = inventory
@@ -40,7 +47,8 @@ end
 local function sort_slot(inventories, input, slot, stack, moves_left, on_move)
   local remaining = stack.count
   local moves = 0
-  for _, target in ipairs(storage_targets(inventories, input.source, stack.name)) do
+  local key = logistics.item_key(stack)
+  for _, target in ipairs(storage_targets(inventories, input.source, key)) do
     if remaining <= 0 or moves >= moves_left then
       break
     end
@@ -51,7 +59,7 @@ local function sort_slot(inventories, input, slot, stack, moves_left, on_move)
     end
     remaining = remaining - (moved or 0)
     if (moved or 0) > 0 and on_move then
-      on_move(input.handle, target.handle, stack.name, moved)
+      on_move(input.handle, target.handle, key, moved)
     end
   end
   return moves, nil
@@ -116,7 +124,8 @@ local function take_from(storage, output, item, wanted, on_move, to_slot)
     if moved_total >= wanted then
       break
     end
-    if stack.name == item then
+    local key = logistics.item_key(stack)
+    if logistics.item_matches(key, item) then
       local pushed, moved = pcall(storage.source.push, storage.handle, output.handle, slot,
         wanted - moved_total, to_slot)
       if not pushed or (moved or 0) == 0 then
@@ -125,7 +134,7 @@ local function take_from(storage, output, item, wanted, on_move, to_slot)
       end
       moved_total = moved_total + moved
       if on_move then
-        on_move(storage.handle, output.handle, item, moved)
+        on_move(storage.handle, output.handle, key, moved)
       end
     end
   end
@@ -164,7 +173,7 @@ function logistics_sorting.deliver(inventories, item, count, target, on_move, to
     if moved >= count then
       break
     end
-    if storage.items and storage.items[item] then
+    if holds(storage, item) then
       local taken, is_output_full = take_from(storage, output, item, count - moved, on_move,
         to_slot)
       moved = moved + taken
@@ -278,7 +287,7 @@ function logistics_sorting.from_port(inventories, port_handle, item, count, outp
   local left = 0
   local ok, slots = pcall(port.source.list, port.handle)
   for _, stack in pairs(ok and slots or {}) do
-    if stack.name == item then
+    if logistics.item_matches(logistics.item_key(stack), item) then
       left = left + stack.count
     end
   end

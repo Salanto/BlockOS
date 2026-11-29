@@ -22,6 +22,7 @@
 -- storage is sent to the recycler now and then too.
 -- @module logistics_crafter
 
+local logistics = import("logistics")
 local logistics_recipes = import("logistics_recipes")
 
 local logistics_crafter = {}
@@ -341,8 +342,9 @@ function logistics_crafter.new(options)
     for _, block in ipairs(run.blocks) do
       local contents = node.contents(block) or {}
       for _, item in ipairs(recipe.scrap) do
-        if (contents[item] or 0) > 0 then
-          node.recycle(item, contents[item], block)
+        local count = logistics.count_of(contents, item)
+        if count > 0 then
+          node.recycle(item, count, block)
         end
       end
     end
@@ -427,7 +429,7 @@ function logistics_crafter.new(options)
     local scrap = logistics_recipes.failed_item(recipe, contents)
     if scrap then
       attempt_failed(job, recipe, run, "made " .. scrap)
-    elseif (contents[step.item] or 0) >= step.count then
+    elseif logistics.count_of(contents, step.item) >= step.count then
       next_step(job, recipe, run)
     elseif clock() - run.step_started > step.timeout then
       attempt_failed(job, recipe, run, "timed out waiting for " .. step.item)
@@ -436,7 +438,7 @@ function logistics_crafter.new(options)
 
   local function run_retrieve(job, recipe, run, step)
     local block = resolve(run, step.from)
-    local before = (node.contents(block) or {})[recipe.item] or 0
+    local before = logistics.count_of(node.contents(block) or {}, recipe.item)
     node.retrieve(block)
     run.produced = run.produced + before
     local is_last = run.step == #recipe.steps
@@ -542,7 +544,7 @@ function logistics_crafter.new(options)
     for block, before in pairs(teaching.before) do
       for item, count in pairs(node.contents(block) or {}) do
         local added = count - (before[item] or 0)
-        if added > 0 and item == teaching.item then
+        if added > 0 and logistics.item_matches(item, teaching.item) then
           if not teaching.result then
             teaching.result = { block = block, count = added,
               seconds = clock() - teaching.started }

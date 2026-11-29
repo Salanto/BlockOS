@@ -257,6 +257,29 @@ return function(t)
     t.ok(not hub.is_warming(), "levels go on without it")
   end)
 
+  t.it("totals add variants up under the plain id and keep each one apart", function()
+    local hub, handlers = new_hub()
+    hub.update("library", { totals = {
+      ["x:book"] = { count = 1, label = "Book" },
+      ["x:book#a1"] = { count = 2, label = "Book (Mending)" },
+      ["x:book#b2"] = { count = 3, label = "Book (Unbreaking III)" },
+      ["x:sword#c3"] = { count = 1, label = "Sword (damaged)" },
+    }, blocks = {} }, {})
+    local totals = hub.totals()
+    t.eq(totals["x:book"].count, 6, "every book")
+    t.eq(totals["x:book"].variants, 2)
+    t.eq(totals["x:book#a1"].count, 2)
+    t.eq(totals["x:sword"].count, 1, "an item that only exists as a variant")
+    t.eq(totals["x:sword"].label, "Sword", "named without the variant's note")
+
+    local listed = {}
+    for _, row in ipairs(handlers.catalog({ sender = 3 }, {})) do
+      listed[row.item] = true
+    end
+    t.ok(listed["x:book"] and listed["x:book#a1"] and listed["x:book#b2"], "books: a choice")
+    t.ok(listed["x:sword"] and not listed["x:sword#c3"], "a lone variant is just the item")
+  end)
+
   t.it("nodes are listed, go stale and can be forgotten", function()
     local import = t.fresh_import()
     local hub_module = import("logistics_hub")

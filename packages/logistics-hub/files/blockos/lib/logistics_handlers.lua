@@ -173,18 +173,31 @@ function logistics_handlers.new(hub)
     return hub.alerts
   end)
 
+  -- A variant gets a row of its own only when there is a choice: several variants, or
+  -- variants and plain stacks. A lone variant is just the item's row.
+  local function is_listed(totals, item, found)
+    if not logistics.is_variant(item) then
+      return true
+    end
+    local base = totals[logistics.base_item(item)]
+    return base ~= nil and ((base.variants or 0) > 1 or base.count > found.count)
+  end
+
   handlers.catalog = user_op(function(_, _, visible)
     local craftable = hub.craftable(visible)
     local items = {}
-    for item, found in pairs(hub.totals(visible)) do
-      items[#items + 1] = {
-        item = item,
-        label = found.label or item,
-        count = found.count,
-        nodes = found.nodes,
-        is_watched = hub.config.watches[item] ~= nil,
-        can_craft = craftable[item] ~= nil,
-      }
+    local totals = hub.totals(visible)
+    for item, found in pairs(totals) do
+      if is_listed(totals, item, found) then
+        items[#items + 1] = {
+          item = item,
+          label = found.label or item,
+          count = found.count,
+          nodes = found.nodes,
+          is_watched = hub.config.watches[item] ~= nil,
+          can_craft = craftable[item] ~= nil,
+        }
+      end
     end
     table.sort(items, function(a, b) return tostring(a.label) < tostring(b.label) end)
     return items
