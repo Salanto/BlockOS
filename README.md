@@ -449,6 +449,15 @@ credited to the oldest run waiting for it; byproducts just go to storage. A cell
 nothing for twice its usual time is stuck; after three times its runs fail (an alert) and
 the inbox is emptied into storage.
 
+**Setting up machines: `logistics craft scan`.** Place the machines, connect them to the
+node's storage cable and run `logistics craft scan` on the crafting node. It finds every
+machine block (inventories that are not containers, which the node otherwise leaves alone),
+groups the same ones (five furnaces become `@furnaces` with five stations) and, for what you
+tick, gives them the machine role. Run it again after placing more: new machines join their
+group. Blocks you set to `ignore` yourself stay ignored. It cannot see recipes (teach one, or
+use the library) or cells. For furnaces, blast furnaces and smokers it knows the slots, so a
+taught recipe puts fuel in the fuel slot and the rest in the input slot.
+
 **Storage, crafting, or both.** A node is whatever its chests make it: storage chests make
 a storage node, machines with `logistics-crafter` a crafting node, both a combined node (most
 machine rooms: machines are fed from the node's own stock with one direct push).

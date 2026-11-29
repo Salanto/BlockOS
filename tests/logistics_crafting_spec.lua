@@ -492,4 +492,69 @@ return function(t)
     t.eq(logistics.persisted(path, {}).state.count, 3, "read back")
     t.eq(logistics.persisted("/sandbox/none-here").state, nil, "no default: nil")
   end)
+  t.it("the machine scan groups the same machines and keeps what was set by hand", function()
+    local scan = t.fresh_import()("logistics_scan")
+    t.eq(scan.group_name("minecraft:furnace"), "furnaces")
+    t.eq(scan.group_name("thermal:machine_pulverizer"), "pulverizers")
+    t.eq(scan.group_name("create:basin"), "basins")
+    t.eq(scan.group_name("mod:press"), "presses")
+    t.eq(scan.block_id("minecraft:furnace_12"), "minecraft:furnace", "from the name")
+    local rows = {
+      { handle = "minecraft:furnace_0", role = "ignore", block = "minecraft:furnace" },
+      { handle = "minecraft:furnace_1", role = "ignore", block = "minecraft:furnace" },
+      { handle = "minecraft:furnace_2", role = "ignore", block = "minecraft:furnace",
+        is_configured = true },
+      { handle = "create:basin_0", role = "machine", block = "create:basin" },
+      { handle = "minecraft:chest_0", role = "storage", block = "minecraft:chest" },
+      { handle = "computercraft:turtle_0", role = "ignore", block = "computercraft:turtle" },
+    }
+    local groups = { basins = { { "mod:other_0" } } }
+    local proposals = scan.propose(rows, groups)
+    t.eq(#proposals, 2)
+    t.eq(proposals[1].group, "basins-2", "a group name in use gets a number")
+    t.eq(proposals[2].group, "furnaces")
+    t.eq(#proposals[2].handles, 2, "a block someone set to ignore stays ignored")
+    t.eq(proposals[2].layout.fuel, 2, "furnace slots are known")
+
+    local set, saved = {}, {}
+    local node = { set_storage = function(change)
+      set[change.storage] = change.role
+      return { storage = change.storage }
+    end }
+    local crafter = { groups = {}, set_group = function(name, stations)
+      saved[name] = stations
+      return true
+    end }
+    t.eq(assert(scan.apply(proposals[2], crafter, node)), 2)
+    t.eq(set["minecraft:furnace_0"], "machine")
+    t.eq(saved.furnaces[2][1], "minecraft:furnace_1", "one station per furnace")
+    t.eq(saved.furnaces.block, "minecraft:furnace")
+
+    -- Run again after placing another furnace: it joins the group.
+    crafter.groups = saved
+    rows[#rows + 1] = { handle = "minecraft:furnace_3", role = "ignore",
+      block = "minecraft:furnace" }
+    rows[1].role, rows[2].role = "machine", "machine"
+    local again = scan.propose(rows, crafter.groups)
+    local furnaces = again[#again]
+    t.eq(furnaces.group, "furnaces")
+    t.eq(furnaces.is_new, false)
+    t.eq(#furnaces.handles, 1, "only the new furnace")
+  end)
+
+  t.it("taught furnace recipes put fuel in the fuel slot", function()
+    local scan = t.fresh_import()("logistics_scan")
+    local recipe = { steps = {
+      { kind = "supply", item = "minecraft:raw_iron", count = 8, to = "minecraft:furnace_0" },
+      { kind = "supply", item = "minecraft:coal", count = 1, to = "minecraft:furnace_0" },
+      { kind = "supply", item = "minecraft:sand", count = 1, to = "create:basin_0" },
+      { kind = "supply", item = "minecraft:coal", count = 1, to = "minecraft:furnace_0",
+        slot = 1 },
+    } }
+    scan.fill_slots(recipe, {})
+    t.eq(recipe.steps[1].slot, 1, "ingredients into the input slot")
+    t.eq(recipe.steps[2].slot, 2, "coal into the fuel slot")
+    t.eq(recipe.steps[3].slot, nil, "an unknown machine keeps no slot")
+    t.eq(recipe.steps[4].slot, 1, "a slot set by hand stays")
+  end)
 end

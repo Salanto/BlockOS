@@ -25,6 +25,7 @@
 local logistics = import("logistics")
 local logistics_recipes = import("logistics_recipes")
 local logistics_cells = import("logistics_cells")
+local logistics_scan = import("logistics_scan")
 -- The ME crafting unit, when logistics-me is installed.
 local has_me, logistics_me = pcall(import, "logistics_me")
 
@@ -881,6 +882,8 @@ function logistics_crafter.new(options)
     if not draft then
       return nil, err
     end
+    -- Fuel into a furnace's fuel slot, the rest into its input slot.
+    logistics_scan.fill_slots(draft, groups)
     local old = recipes[teaching.item]
     if old then
       -- Keep what was tuned by hand.

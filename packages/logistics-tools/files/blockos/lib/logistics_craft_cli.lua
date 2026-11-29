@@ -28,6 +28,7 @@ local logistics_craft_cli = {}
 local LOCAL_COMMANDS = {
   teach = true, recipes = true, show = true, new = true, step = true, set = true,
   forget = true, cancel = true, group = true, groups = true, ["group-del"] = true,
+  scan = true,
 }
 
 local function fail(message)
@@ -45,6 +46,7 @@ local function usage()
   print("       logistics craft set <item> machine <block> <@group[:n]>")
   print("       logistics craft group <name> <block[,block...]>... | groups")
   print("       logistics craft group-del <name>")
+  print("       logistics craft scan [--yes]   (find machines, group and set them up)")
 end
 
 ------------------------------------------------------------------------------
@@ -706,13 +708,82 @@ local function set_group(crafter, words)
   ui.print("Use it in a recipe: logistics craft set <item> machine <block> @" .. name, "dim")
 end
 
+-- What the storage modem sees, as rows for logistics_scan.propose.
+local function scan_rows(node)
+  local rows = {}
+  for _, row in ipairs(node.list_storages()) do
+    local entry = node.config.storages[row.handle]
+    rows[#rows + 1] = { handle = row.handle, role = row.role, is_missing = row.is_missing,
+      is_configured = entry ~= nil and entry.role ~= nil,
+      block = crafter_lib("logistics_scan").block_id(row.handle,
+        peripheral.getType(row.handle)) }
+  end
+  return rows
+end
+
+local function describe_proposal(proposal)
+  local what = string.format("@%s  %d x %s", proposal.group, #proposal.handles,
+    proposal.block)
+  local detail = proposal.is_new and "new group" or "adds to the group"
+  if proposal.layout then
+    detail = detail .. ", slots known"
+  end
+  return what, detail
+end
+
+-- Find machines on the storage network, let the player tick them, set them up.
+local function scan_machines(crafter, words)
+  local node = import("services").get("logistics.node")
+  local scan = crafter_lib("logistics_scan")
+  local proposals = scan.propose(scan_rows(node), crafter.groups)
+  if #proposals == 0 then
+    ui.print("No new machines: every machine block is in a group already.", "ok")
+    ui.print("Machines need an item handler to show up (furnaces, basins, most mod "
+      .. "machines).", "dim")
+    return
+  end
+  local chosen = {}
+  if words[3] == "--yes" then
+    for index in ipairs(proposals) do
+      chosen[index] = true
+    end
+  else
+    local items = {}
+    for _, proposal in ipairs(proposals) do
+      local label, detail = describe_proposal(proposal)
+      items[#items + 1] = { label = label, detail = detail, is_checked = true }
+    end
+    chosen = ui.checklist({ title = "Machines found",
+      text = "Ticked ones get the machine role, one station each in their group.",
+      items = items })
+    if not chosen then
+      ui.print("Nothing changed.", "dim")
+      return
+    end
+  end
+  for index, proposal in ipairs(proposals) do
+    if chosen[index] then
+      local stations, err = scan.apply(proposal, crafter, node)
+      if stations then
+        ui.print(string.format("@%s: %d station(s).", proposal.group, stations), "ok")
+      else
+        ui.print("@" .. proposal.group .. ": " .. tostring(err), "error")
+      end
+    end
+  end
+  ui.print("Recipes for these: teach one (logistics craft teach <item>) or use the "
+    .. "library.", "dim")
+end
+
 local function run_local(words)
   local crafter, err = crafter_here()
   if not crafter then
     return fail(err)
   end
   local action, item = words[2], words[3]
-  if action == "groups" then
+  if action == "scan" then
+    scan_machines(crafter, words)
+  elseif action == "groups" then
     show_groups(crafter)
   elseif action == "group" then
     set_group(crafter, words)
