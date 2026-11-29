@@ -426,6 +426,29 @@ it crafts once and keeps the pattern. Then teach the node the recipe by example 
 on the turtle crafts whenever the inbox holds a full set, and CraftNet uses it like any
 other machine. `bench list` shows its patterns.
 
+**Cells: any machine, any build.** A cell is whatever sits between two chests on a crafting
+node: a row of furnaces behind a funnel, Create mixers fed by belts, your own sand-and-dye
+line. BlockOS fills the inbox and empties the outbox; the mod's own transport does the rest,
+so the machines need no modems. Give both chests the **machine** role, then:
+
+- `logistics cell add smelt-1 @smelt in=chest_3 out=chest_4` (add `kit` when a run needs
+  several different inputs at once, like a mixer: those runs are fed as whole sets, one
+  recipe at a time; `max=8` caps how many runs it takes at once).
+- `logistics cell teach smelt-1`: put one set into the inbox and press Enter; it watches
+  what comes out and saves the recipe. Teach `red_dye` into `red_concrete` once and it
+  offers the same recipe for the other 15 colours.
+- `logistics cell producer cobble-gen out=chest_9 switch=back` and `logistics cell makes
+  cobble-gen minecraft:cobblestone`: a build that makes things from nothing, switched on by
+  redstone (a side, or `redstone_relay_0:top`) only while something is wanted.
+- `logistics cell list` shows each cell and how busy it is; `logistics cell scan` lists
+  machine blocks no cell uses yet, with their block type.
+
+A cell learns how many runs it takes at once: it starts at one and grows while it keeps up,
+so a furnace added behind the funnel adds speed without typing anything. What comes out is
+credited to the oldest run waiting for it; byproducts just go to storage. A cell that gives
+nothing for twice its usual time is stuck; after three times its runs fail (an alert) and
+the inbox is emptied into storage.
+
 `logistics map` (or `m` in the Storage tab) shows a node as a map: inputs and outputs on the
 left, storage on the right with fill bars, and items flying along the lines as they are sorted
 or requested; Tab shows the next node. Advanced computers get colours and mouse clicks; basic

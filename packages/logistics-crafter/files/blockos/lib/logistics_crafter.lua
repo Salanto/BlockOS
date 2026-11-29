@@ -24,6 +24,7 @@
 
 local logistics = import("logistics")
 local logistics_recipes = import("logistics_recipes")
+local logistics_cells = import("logistics_cells")
 
 local logistics_crafter = {}
 
@@ -58,6 +59,7 @@ end
 --   node     the logistics node (supply, contents, retrieve, stored, machines)
 --   recipes  [item] = recipe, changed in place
 --   groups   optional [name] = { station = { block... }... }, changed in place
+--   cells    optional [name] = cell definition (logistics_cells), changed in place
 --   save     function() -> true | nil, err (recipes and groups)
 --   fetch    optional function(item, count, machine) -> { moved } | nil, err: bring an
 --            ingredient from other nodes (through the controller)
@@ -68,6 +70,7 @@ function logistics_crafter.new(options)
   local node = options.node
   local recipes = options.recipes
   local groups = options.groups or {}
+  local cell_defs = options.cells or {}
   local clock = options.clock or function() return os.clock() end
   local log = options.log
   local crafter = { jobs = {}, history = {}, teaching = nil, claims = {}, groups = groups,
@@ -157,7 +160,61 @@ function logistics_crafter.new(options)
         end
       end
     end
+    for name, def in pairs(cell_defs) do
+      units[name] = crafter.cell_runner.unit(name, def)
+    end
     return units
+  end
+
+  ---------------------------------------------------------------------------
+  -- Cells (logistics_cells): machines behind an inbox and an outbox
+  ---------------------------------------------------------------------------
+
+  crafter.cells = cell_defs
+
+  --- Define a cell (or a producer), or remove it with nil.
+  -- @tparam string name
+  -- @tparam[opt] table def see logistics_cells.clean
+  -- @treturn[1] table|boolean the cleaned definition, true when removed
+  -- @treturn[2] nil
+  -- @treturn[2] string why not
+  function crafter.set_cell(name, def)
+    if def == nil then
+      if not cell_defs[name] then
+        return nil, "no cell called " .. tostring(name)
+      end
+      cell_defs[name] = nil
+      local saved, err = options.save()
+      if not saved then
+        return nil, err
+      end
+      return true
+    end
+    local clean, err = logistics_cells.clean(name, def)
+    if not clean then
+      return nil, err
+    end
+    if groups[name] then
+      return nil, "there is a machine group called " .. name .. " already"
+    end
+    cell_defs[name] = clean
+    local saved, save_error = options.save()
+    if not saved then
+      return nil, save_error
+    end
+    return clean
+  end
+
+  -- The crafter's jobs whose recipe runs in a cell, oldest first.
+  local function cell_jobs(name)
+    local list = {}
+    for _, job in ipairs(crafter.jobs) do
+      local recipe = recipes[job.item]
+      if recipe and recipe.cell == name then
+        list[#list + 1] = job
+      end
+    end
+    return list
   end
 
   --- What the controller learns from each report.
@@ -251,12 +308,20 @@ function logistics_crafter.new(options)
       return free
     end
     for _, job in ipairs(crafter.jobs) do
-      if job.state == "queued" then
+      local recipe = recipes[job.item]
+      if job.state == "queued" and not (recipe and recipe.cell) then
         return free
       end
     end
     for item, recipe in pairs(recipes) do
-      if recipe.is_ready then
+      local def = recipe.cell and cell_defs[recipe.cell]
+      if recipe.is_ready and def then
+        local runs = math.min(logistics_crafter.MAX_FREE_RUNS,
+          crafter.cell_runner.free(recipe.cell, def, item, cell_jobs(recipe.cell), recipes))
+        if runs > 0 then
+          free[item] = { runs = runs, makes = recipe.makes or 1 }
+        end
+      elseif recipe.is_ready and not recipe.cell then
         local taken, runs = {}, 0
         while runs < logistics_crafter.MAX_FREE_RUNS and bind(recipe, taken) do
           runs = runs + 1
@@ -357,6 +422,19 @@ function logistics_crafter.new(options)
     note(state == "done" and "info" or "warn", "crafting %s: %s (%d of %d)%s", job.item,
       state, job.made, job.count, why and (": " .. why) or "")
   end
+
+  -- Jobs whose recipe runs in a cell are run by the cell runner, not step by step.
+  crafter.cell_runner = logistics_cells.new({
+    node = node,
+    fetch = options.fetch,
+    clock = clock,
+    note = note,
+    finish = function(job, state, why)
+      if index_of(job) then
+        finish(job, state, why)
+      end
+    end,
+  })
 
   --- Stop a job; what is in its machines goes back to storage.
   -- @tparam string item
@@ -596,8 +674,19 @@ function logistics_crafter.new(options)
     end
     local jobs = table.move(crafter.jobs, 1, #crafter.jobs, 1, {}) -- jobs may end meanwhile
     for _, job in ipairs(jobs) do
-      if index_of(job) then
+      local recipe = recipes[job.item]
+      if index_of(job) and not (recipe and recipe.cell) then
         tick_job(job)
+      end
+    end
+    for name, def in pairs(cell_defs) do
+      crafter.cell_runner.tick(name, def, cell_jobs(name), recipes)
+    end
+    -- A cell recipe whose cell was removed cannot run.
+    for _, job in ipairs(jobs) do
+      local recipe = recipes[job.item]
+      if index_of(job) and recipe and recipe.cell and not cell_defs[recipe.cell] then
+        finish(job, "failed", "the cell " .. recipe.cell .. " is gone")
       end
     end
     recycle_stored()

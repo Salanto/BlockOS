@@ -1,0 +1,250 @@
+-- Cells (logistics_cells): machines behind an inbox and an outbox, learned size, oldest
+-- first credit, kit cells, stalls, producers, recipe families; and the crafter running them.
+return function(t)
+  local RAW, INGOT = "minecraft:raw_iron", "minecraft:iron_ingot"
+  local SAND, DYE = "minecraft:sand", "minecraft:red_dye"
+  local CONCRETE = "minecraft:red_concrete_powder"
+
+  -- A node with storage, an inbox and an outbox. `machines` turn one input set per tick
+  -- into output (each machine one run per tick); `recipe_of` says what a set makes.
+  local function new_node(store, machines)
+    local world = { store = store, inbox = {}, outbox = {}, now = 0, machines = machines or 1,
+      fetched = {}, broken = false }
+    local node = {}
+    function node.stored(item)
+      return world.store[item] or 0
+    end
+    function node.supply(item, count, block)
+      local moved = math.min(count, world.store[item] or 0)
+      world.store[item] = (world.store[item] or 0) - moved
+      local box = block == "out" and world.outbox or world.inbox
+      box[item] = (box[item] or 0) + moved
+      return { moved = moved }
+    end
+    function node.contents(block)
+      local box = block == "out" and world.outbox or world.inbox
+      local copy = {}
+      for item, count in pairs(box) do
+        if count > 0 then
+          copy[item] = count
+        end
+      end
+      return copy
+    end
+    function node.retrieve(block)
+      local box = block == "out" and world.outbox or world.inbox
+      for item, count in pairs(box) do
+        world.store[item] = (world.store[item] or 0) + count
+      end
+      if block == "out" then
+        world.outbox = {}
+      else
+        world.inbox = {}
+      end
+    end
+    world.node = node
+    -- The machines: raw iron -> ingot; 4 sand + 1 red dye -> 8 red concrete powder.
+    function world.work()
+      if world.broken then
+        return
+      end
+      for _ = 1, world.machines do
+        if (world.inbox[RAW] or 0) >= 1 then
+          world.inbox[RAW] = world.inbox[RAW] - 1
+          world.outbox[INGOT] = (world.outbox[INGOT] or 0) + 1
+        elseif (world.inbox[SAND] or 0) >= 4 and (world.inbox[DYE] or 0) >= 1 then
+          world.inbox[SAND], world.inbox[DYE] = world.inbox[SAND] - 4, world.inbox[DYE] - 1
+          world.outbox[CONCRETE] = (world.outbox[CONCRETE] or 0) + 8
+        end
+      end
+    end
+    return world
+  end
+
+  local function new_cells(world, fetch)
+    local cells_module = t.fresh_import()("logistics_cells")
+    local finished = {}
+    local cells = cells_module.new({
+      node = world.node,
+      fetch = fetch,
+      clock = function() return world.now end,
+      finish = function(job, state, why)
+        job.state, job.why = state, why
+        finished[#finished + 1] = job
+      end,
+    })
+    return cells, cells_module, finished
+  end
+
+  local SMELT = { inbox = "in", outbox = "out", mode = "bulk" }
+  local RECIPES = {
+    [INGOT] = { item = INGOT, makes = 1, cell = "smelt", inputs = { [RAW] = 1 } },
+    [CONCRETE] = { item = CONCRETE, makes = 8, cell = "mix", inputs = { [SAND] = 4, [DYE] = 1 } },
+  }
+
+  local function job(item, count)
+    return { item = item, count = count, made = 0, state = "queued" }
+  end
+
+  t.it("cell definitions are checked", function()
+    local cells_module = t.fresh_import()("logistics_cells")
+    t.ok(cells_module.clean("smelt-1", { inbox = "chest_1", outbox = "chest_2" }))
+    t.eq(cells_module.clean("smelt-1", { inbox = "a", outbox = "b" }).mode, "bulk")
+    t.ok(not cells_module.clean("bad name", { inbox = "a", outbox = "b" }))
+    t.ok(not cells_module.clean("x", { outbox = "b" }), "a cell needs an inbox")
+    t.ok(cells_module.clean("gen", { producer = true, outbox = "b" }), "a producer does not")
+    t.ok(not cells_module.clean("x", { inbox = "a", outbox = "a" }))
+    t.ok(not cells_module.clean("x", { inbox = "a", outbox = "b", mode = "fast" }))
+    t.ok(not cells_module.clean("gen", { producer = true, outbox = "b",
+      switch = { side = "up" } }))
+    t.eq(cells_module.clean("gen", { producer = true, outbox = "b",
+      switch = { relay = "redstone_relay_0", side = "top" } }).switch.relay, "redstone_relay_0")
+  end)
+
+  t.it("recipe families: one colour taught, the others made by swapping the colour", function()
+    local cells_module = t.fresh_import()("logistics_cells")
+    local recipe = RECIPES[CONCRETE]
+    t.eq(cells_module.colour_of(recipe), "red")
+    local blue = cells_module.recolour(recipe, "red", "light_blue")
+    t.eq(blue.item, "minecraft:light_blue_concrete_powder")
+    t.eq(blue.inputs["minecraft:light_blue_dye"], 1)
+    t.eq(blue.inputs[SAND], 4, "items without the colour stay")
+    t.eq(cells_module.colour_of({ item = "minecraft:light_blue_wool",
+      inputs = { ["minecraft:light_blue_dye"] = 1 } }), "light_blue", "not just blue")
+    t.eq(cells_module.colour_of(RECIPES[INGOT]), nil)
+  end)
+
+  t.it("a bulk cell grows while it keeps up and credits output oldest first", function()
+    local world = new_node({ [RAW] = 20 }, 3)
+    local cells, _, finished = new_cells(world)
+    local first, second = job(INGOT, 4), job(INGOT, 2)
+    local jobs = { first, second }
+    t.eq(cells.free("smelt", SMELT, INGOT, jobs, RECIPES), 0, "its jobs fill the one slot")
+    for _ = 1, 12 do
+      -- Like the crafter: a finished job leaves the list.
+      local open = {}
+      for _, each in ipairs(jobs) do
+        if each.state ~= "done" and each.state ~= "failed" then
+          open[#open + 1] = each
+        end
+      end
+      cells.tick("smelt", SMELT, open, RECIPES)
+      world.work()
+      world.now = world.now + 1
+    end
+    t.eq(first.made, 4)
+    t.eq(second.made, 2)
+    t.eq(#finished, 2)
+    t.eq(finished[1], first, "the older job finished first")
+    t.ok(cells.unit("smelt", SMELT).slots >= 2, "learned that more than one run fits")
+    t.eq(world.store[INGOT], 6, "the output went into storage")
+  end)
+
+  t.it("a kit cell takes one recipe at a time, each run as a whole set", function()
+    local world = new_node({ [RAW] = 5, [SAND] = 8, [DYE] = 2 })
+    local cells = new_cells(world)
+    local kit = { inbox = "in", outbox = "out", mode = "kit" }
+    local powder, ingots = job(CONCRETE, 8), job(INGOT, 1)
+    cells.tick("mix", kit, { powder, ingots }, RECIPES)
+    t.eq(world.inbox[SAND], 4, "one whole set")
+    t.eq(world.inbox[DYE], 1)
+    t.eq(world.inbox[RAW], nil, "the other recipe waits")
+    t.eq(cells.free("mix", kit, INGOT, { powder, ingots }, RECIPES), 0)
+  end)
+
+  t.it("a cell that gives nothing stalls; after three stalls its runs fail", function()
+    local world = new_node({ [RAW] = 5 })
+    world.broken = true
+    local cells, cells_module, finished = new_cells(world)
+    local stuck = job(INGOT, 2)
+    local recipes = { [INGOT] = { item = INGOT, makes = 1, cell = "smelt",
+      inputs = { [RAW] = 1 }, timeout = 5 } }
+    for _ = 1, 40 do
+      cells.tick("smelt", SMELT, #finished == 0 and { stuck } or {}, recipes)
+      world.now = world.now + 1
+    end
+    t.eq(#finished, 1)
+    t.eq(stuck.state, "failed")
+    t.ok(stuck.why:find("nothing came out"), stuck.why)
+    t.eq(next(world.inbox), nil, "the inbox was emptied into storage")
+    t.eq(cells.unit("smelt", SMELT).slots, 1)
+    t.ok(cells_module.STALLS == 3)
+  end)
+
+  t.it("a set the node lacks is fetched from other nodes and topped up over rounds",
+    function()
+      local world = new_node({ [SAND] = 4 })
+      local asked = {}
+      local cells = new_cells(world, function(item, count, block)
+        asked[#asked + 1] = { item = item, count = count, block = block }
+        if #asked == 1 then
+          return { moved = 0 } -- not yet
+        end
+        world.inbox[item] = (world.inbox[item] or 0) + count
+        return { moved = count }
+      end)
+      local kit = { inbox = "in", outbox = "out", mode = "kit" }
+      local powder = job(CONCRETE, 8)
+      cells.tick("mix", kit, { powder }, RECIPES)
+      t.eq(powder.state, "waiting")
+      t.ok(powder.note:find("red_dye"), powder.note)
+      t.eq(world.inbox[SAND], 4, "the sand already went in")
+      cells.tick("mix", kit, { powder }, RECIPES)
+      t.eq(asked[2].item, DYE)
+      t.eq(asked[2].block, "in", "straight into the inbox")
+      t.eq(world.inbox[SAND], 4, "not fed twice")
+      t.eq(powder.state, "running")
+    end)
+
+  t.it("a producer is switched on while something is wanted, off once it is made", function()
+    local world = new_node({})
+    local cells, cells_module = new_cells(world)
+    local switched = {}
+    cells_module.env.set_output = function(switch, on)
+      switched[#switched + 1] = { side = switch.side, on = on }
+    end
+    local gen = { producer = true, outbox = "out", switch = { side = "back" } }
+    local cobble = job("minecraft:cobblestone", 10)
+    local recipes = { ["minecraft:cobblestone"] = { item = "minecraft:cobblestone", makes = 64,
+      cell = "gen", inputs = {} } }
+    cells.tick("gen", gen, { cobble }, recipes)
+    t.eq(switched[1].on, true)
+    t.eq(switched[1].side, "back")
+    world.outbox["minecraft:cobblestone"] = 12
+    cells.tick("gen", gen, { cobble }, recipes)
+    t.eq(cobble.made, 10)
+    cells.tick("gen", gen, {}, recipes)
+    t.eq(switched[#switched].on, false, "off once nothing is wanted")
+    t.eq(cells.free("gen", gen, "minecraft:cobblestone", {}, recipes), 1)
+  end)
+
+  t.it("the crafter runs cell recipes, offers their free runs and reports the cell", function()
+    local world = new_node({ [RAW] = 10 }, 2)
+    local import = t.fresh_import()
+    local crafter = import("logistics_crafter").new({
+      node = world.node,
+      recipes = {},
+      cells = {},
+      save = function() return true end,
+      clock = function() return world.now end,
+    })
+    assert(crafter.set_cell("smelt", { kind = "@smelt", inbox = "in", outbox = "out" }))
+    assert(crafter.set_recipe({ item = INGOT, cell = "smelt", inputs = { [RAW] = 1 } }))
+    t.eq(crafter.free()[INGOT].runs, 1, "one slot until it learns more")
+    t.eq(crafter.units().smelt.slots, 1)
+    t.eq(crafter.summary().needs[INGOT][RAW], 1)
+    assert(crafter.start(INGOT, 3, "5.1"))
+    for _ = 1, 10 do
+      crafter.tick()
+      world.work()
+      world.now = world.now + 1
+    end
+    t.eq(#crafter.jobs, 0)
+    t.eq(crafter.history[1].state, "done")
+    t.eq(crafter.history[1].made, 3)
+    t.eq(crafter.history[1].tag, "5.1")
+    t.ok(not crafter.set_cell("bad name", { inbox = "a", outbox = "b" }))
+    assert(crafter.set_cell("smelt", nil))
+    t.eq(crafter.cells.smelt, nil)
+  end)
+end

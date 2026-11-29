@@ -664,14 +664,20 @@ function logistics_hub_craftnet.attach(hub, internal)
         local row = { name = name, online = not internal.is_stale(entry),
           units = crafting.units or {}, recipes = #(crafting.recipes or {}) }
         result.nodes[#result.nodes + 1] = row
+        local counted = {}
         for unit, figures in pairs(row.units) do
-          local total = result.totals[unit] or { slots = 0, busy = 0, nodes = 0 }
+          -- Cells add up by their kind (@smelt over every node); the rest by name.
+          local name_of_total = type(figures.kind) == "string" and figures.kind or unit
+          local total = result.totals[name_of_total] or { slots = 0, busy = 0, nodes = 0 }
           if row.online then
             total.slots = total.slots + (figures.slots or 0)
             total.busy = total.busy + (figures.busy or 0)
           end
-          total.nodes = total.nodes + 1
-          result.totals[unit] = total
+          if not counted[name_of_total] then
+            counted[name_of_total] = true
+            total.nodes = total.nodes + 1
+          end
+          result.totals[name_of_total] = total
         end
       end
     end

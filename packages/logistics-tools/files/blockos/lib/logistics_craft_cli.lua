@@ -623,6 +623,234 @@ local function run_local(words)
   end
 end
 
+------------------------------------------------------------------------------
+-- Cells and producers (on the node)
+------------------------------------------------------------------------------
+
+local function cell_usage()
+  print("Usage: logistics cell list | scan")
+  print("       logistics cell add <name> <@kind> in=<chest> out=<chest> [kit] [max=<n>]")
+  print("       logistics cell producer <name> out=<chest> [switch=<side>|<relay>:<side>]")
+  print("       logistics cell teach <cell> | makes <producer> <item id> [per run]")
+  print("       logistics cell del <name>")
+end
+
+-- key=value words into a table; plain words into a list.
+local function cell_options(words, from)
+  local named, plain = {}, {}
+  for index = from, #words do
+    local key, value = words[index]:match("^([%w_]+)=(.+)$")
+    if key then
+      named[key] = value
+    else
+      plain[#plain + 1] = words[index]
+    end
+  end
+  return named, plain
+end
+
+local function list_cells(crafter)
+  ui.title("Cells")
+  local names = {}
+  for name in pairs(crafter.cells) do
+    names[#names + 1] = name
+  end
+  table.sort(names)
+  if #names == 0 then
+    ui.print("None yet: 'logistics cell add <name> <@kind> in=<chest> out=<chest>'.", "dim")
+  end
+  local units = crafter.units()
+  for _, name in ipairs(names) do
+    local def, unit = crafter.cells[name], units[name] or {}
+    local what = def.producer and ("producer, out " .. def.outbox
+      .. (def.switch and (", switch " .. (def.switch.relay and (def.switch.relay .. ":") or "")
+        .. def.switch.side) or ""))
+      or string.format("%s %s, in %s, out %s", def.kind or "", def.mode, def.inbox, def.outbox)
+    ui.print(string.format("%-12s %s", ui.fit(name, 12), what))
+    ui.print(string.format("             %d of %d slots busy%s", unit.busy or 0, unit.slots or 0,
+      def.max and (" (at most " .. def.max .. ")") or " (learned)"), "dim")
+  end
+end
+
+-- Machine blocks on this node that no cell or recipe uses yet, with their block type.
+local function scan_cells(crafter)
+  local node = import("services").get("logistics.node")
+  local used = {}
+  for _, def in pairs(crafter.cells) do
+    used[def.inbox or ""], used[def.outbox] = true, true
+  end
+  local recipes_module = import("logistics_recipes")
+  for _, item in ipairs(crafter.summary().recipes) do
+    for _, block in ipairs(recipes_module.blocks(crafter.recipe(item))) do
+      used[block] = true
+    end
+  end
+  local found, icons = pcall(import, "machine_icons")
+  local sets = found and icons.load_sets() or {}
+  ui.title("Machine blocks not used yet")
+  local any = false
+  for _, handle in ipairs(node.machines and node.machines() or {}) do
+    if not used[handle] then
+      any = true
+      local block = peripheral.getType(handle) or "?"
+      local _, picture = nil, nil
+      if found then
+        _, picture = icons.for_block(sets, block)
+      end
+      ui.print(string.format("%-20s %s%s", ui.fit(handle, 20), block,
+        picture and ("  (" .. picture .. ")") or ""))
+    end
+  end
+  if not any then
+    ui.print("None: give chests and machines the 'machine' role to see them here.", "dim")
+  end
+end
+
+-- Teach a cell's recipe by watching one set go through it.
+local function teach_cell(crafter, name)
+  local def = crafter.cells[name or ""]
+  if not def or def.producer then
+    return fail("No cell called " .. tostring(name) .. " (producers: logistics cell makes).")
+  end
+  local node = import("services").get("logistics.node")
+  ui.print("Put one set of ingredients into " .. def.inbox .. ", then press Enter.")
+  read()
+  local inputs = node.contents(def.inbox) or {}
+  if next(inputs) == nil then
+    return fail("The inbox " .. def.inbox .. " is empty.")
+  end
+  ui.print("Waiting for the result in " .. def.outbox .. " (hold Ctrl+T to stop)...", "dim")
+  local started, seen, same = os.clock(), nil, 0
+  while same < 3 do
+    sleep(1)
+    local out = node.contents(def.outbox) or {}
+    local text = textutils.serialise(out)
+    if next(out) ~= nil and text == seen then
+      same = same + 1
+    else
+      same = 0
+    end
+    seen = text
+    if os.clock() - started > 600 then
+      return fail("Nothing came out within 10 minutes.")
+    end
+  end
+  local out = textutils.unserialise(seen)
+  local item, makes = nil, 0
+  for each, count in pairs(out) do
+    if count > makes then
+      item, makes = each, count
+    end
+  end
+  local took = os.clock() - started
+  node.retrieve(def.outbox)
+  local recipe = { item = item, makes = makes, cell = name, inputs = inputs,
+    timeout = math.max(10, math.ceil(took * 3)) }
+  local saved, err = crafter.set_recipe(recipe)
+  if not saved then
+    return fail(err)
+  end
+  ui.print(string.format("Learned: %d %s in %s (about %d s).", makes, item, name,
+    math.floor(took)), "ok")
+  -- Recipe families: one colour taught, the other fifteen offered.
+  local cells_module = import("logistics_cells")
+  local colour = cells_module.colour_of(recipe)
+  if colour then
+    write("Same recipe for the other 15 colours? (y/n) ")
+    if (read() or ""):lower():find("^y") then
+      local added = 0
+      for _, other in ipairs(cells_module.COLOURS) do
+        if other ~= colour and crafter.set_recipe(cells_module.recolour(recipe, colour, other)) then
+          added = added + 1
+        end
+      end
+      ui.print(added .. " more recipes. Each is checked the first time it runs.", "ok")
+    end
+  end
+end
+
+local function parse_switch(text)
+  if not text then
+    return nil
+  end
+  local relay, side = text:match("^(.+):(%a+)$")
+  if relay then
+    return { relay = relay, side = side }
+  end
+  return { side = text }
+end
+
+--- Run `logistics cell ...` (on a node with logistics-crafter).
+-- @tparam {string...} words The command's words (words[1] == "cell").
+function logistics_craft_cli.cells(words)
+  local crafter, err = crafter_here()
+  if not crafter then
+    return fail(err)
+  end
+  local action, name = words[2] or "list", words[3]
+  local named, plain = cell_options(words, 4)
+  if action == "list" then
+    return list_cells(crafter)
+  elseif action == "scan" then
+    return scan_cells(crafter)
+  elseif action == "teach" then
+    return teach_cell(crafter, name)
+  elseif action == "del" and name then
+    local ok, del_error = crafter.set_cell(name, nil)
+    if not ok then
+      return fail(del_error)
+    end
+    return ui.print("Removed the cell " .. name .. ".", "ok")
+  elseif action == "add" and name and named["in"] and named.out then
+    local inbox = block_named(named["in"])
+    local outbox = block_named(named.out)
+    if not (inbox and outbox) then
+      return fail("No chest called " .. tostring(inbox and named.out or named["in"]) .. ".")
+    end
+    local mode = "bulk"
+    local kind = nil
+    for _, word in ipairs(plain) do
+      if word == "kit" then
+        mode = "kit"
+      elseif word:match("^@") then
+        kind = word
+      end
+    end
+    local def, add_error = crafter.set_cell(name, { kind = kind, inbox = inbox, outbox = outbox,
+      mode = mode, max = named.max })
+    if not def then
+      return fail(add_error)
+    end
+    ui.print(string.format("Cell %s: %s %s, in %s, out %s. Teach it: logistics cell teach %s",
+      name, kind or "", mode, inbox, outbox, name), "ok")
+  elseif action == "producer" and name and named.out then
+    local outbox = block_named(named.out)
+    if not outbox then
+      return fail("No chest called " .. named.out .. ".")
+    end
+    local def, add_error = crafter.set_cell(name, { producer = true, outbox = outbox,
+      switch = parse_switch(named.switch) })
+    if not def then
+      return fail(add_error)
+    end
+    ui.print("Producer " .. name .. ". Say what it makes: logistics cell makes " .. name
+      .. " <item id>", "ok")
+  elseif action == "makes" and name and plain[1] then
+    local def = crafter.cells[name]
+    if not (def and def.producer) then
+      return fail("No producer called " .. name .. ".")
+    end
+    local ok, make_error = crafter.set_recipe({ item = plain[1], cell = name, inputs = {},
+      makes = tonumber(plain[2]) or 64 })
+    if not ok then
+      return fail(make_error)
+    end
+    ui.print(name .. " makes " .. plain[1] .. ".", "ok")
+  else
+    cell_usage()
+  end
+end
+
 --- Run `logistics craft ...`.
 -- @tparam {string...} words The command's words (words[1] == "craft").
 -- @tparam function connect function() -> connection | nil (prints its own error)

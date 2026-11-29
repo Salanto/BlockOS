@@ -82,6 +82,9 @@ function logistics_recipes.clean(recipe)
   if type(recipe) ~= "table" or not is_item(recipe.item) then
     return nil, "a recipe needs the item id it makes"
   end
+  if recipe.cell ~= nil then
+    return logistics_recipes.clean_cell(recipe)
+  end
   local steps = {}
   local has_wait = false
   for index, step in ipairs(recipe.steps or {}) do
@@ -113,6 +116,36 @@ function logistics_recipes.clean(recipe)
   }
 end
 
+--- A cell recipe (logistics_cells): what one run puts into the cell and what comes out;
+-- no steps. A producer's recipe has no inputs.
+--   { item, makes = 1, cell = "<cell name>", inputs = { [item] = count }, timeout? }
+-- @treturn[1] table
+-- @treturn[2] nil
+-- @treturn[2] string error message
+function logistics_recipes.clean_cell(recipe)
+  if type(recipe.cell) ~= "string" or recipe.cell == "" then
+    return nil, "a cell recipe names its cell"
+  end
+  local inputs = {}
+  for item, count in pairs(type(recipe.inputs) == "table" and recipe.inputs or {}) do
+    if not is_item(item) or not positive(count) then
+      return nil, "inputs are item ids with a count: " .. tostring(item)
+    end
+    inputs[item] = positive(count)
+  end
+  return {
+    item = recipe.item,
+    makes = positive(recipe.makes) or 1,
+    cell = recipe.cell,
+    inputs = inputs,
+    timeout = positive(recipe.timeout),
+    retries = 0,
+    scrap = {},
+    steps = {},
+    is_ready = true,
+  }
+end
+
 --- An empty recipe to add steps to by hand.
 function logistics_recipes.new(item)
   return { item = item, makes = 1, retries = logistics_recipes.DEFAULT_RETRIES, scrap = {},
@@ -136,6 +169,9 @@ end
 --- Ingredients one run needs: [item] = count.
 function logistics_recipes.ingredients(recipe)
   local needs = {}
+  for item, count in pairs(recipe.inputs or {}) do
+    needs[item] = count
+  end
   for _, step in ipairs(recipe.steps) do
     if step.kind == "supply" then
       needs[step.item] = (needs[step.item] or 0) + step.count

@@ -10,6 +10,8 @@
 
 local RECIPES_FILE = "etc/blockos/logistics-recipes"
 local GROUPS_FILE = "etc/blockos/logistics-machine-groups"
+-- Cells and producers (logistics_cells): machines behind an inbox and an outbox.
+local CELLS_FILE = "etc/blockos/logistics-cells"
 
 local function run(ctx)
   local fsx = import("fsx")
@@ -18,6 +20,7 @@ local function run(ctx)
   local logistics_crafter = import("logistics_crafter")
   local path = import("paths").top(RECIPES_FILE)
   local groups_path = import("paths").top(GROUPS_FILE)
+  local cells_path = import("paths").top(CELLS_FILE)
 
   -- The node service starts first; wait until it provides its node.
   local services = import("services")
@@ -25,8 +28,11 @@ local function run(ctx)
 
   local recipes = fs.exists(path) and fsx.read_table(path) or {}
   local groups = fs.exists(groups_path) and fsx.read_table(groups_path) or {}
+  local cells = fs.exists(cells_path) and fsx.read_table(cells_path) or {}
   local function save()
-    if pcall(fsx.write_table, path, recipes) and pcall(fsx.write_table, groups_path, groups) then
+    local ok = pcall(fsx.write_table, path, recipes) and pcall(fsx.write_table, groups_path, groups)
+      and pcall(fsx.write_table, cells_path, cells)
+    if ok then
       return true
     end
     return nil, "could not save the recipes (is the disk full?)"
@@ -48,6 +54,7 @@ local function run(ctx)
     node = node,
     recipes = recipes,
     groups = groups,
+    cells = cells,
     save = save,
     fetch = fetch,
     log = ctx.log,

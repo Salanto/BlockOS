@@ -39,6 +39,8 @@
 --   logistics order show <id>          the order's chain, why parts wait, its log
 --   logistics order cancel|resume <id>       stop an order, or resume a held one
 --   logistics capabilities             crafting machine slots per node and in total
+--   logistics cell ...                 on a crafting node: cells (machines behind an inbox
+--                                      and an outbox), producers, teaching them
 --   logistics rename <name> | --clear  on the controller: register as logistics-<name>
 --   --server <name>                    use the controller "logistics-<name>"
 local args = { ... }
@@ -70,6 +72,7 @@ local function print_usage()
   print("       logistics orders | order <item> [count] [output] [--yes]")
   print("       logistics order show|cancel|resume <id>")
   print("       logistics capabilities (or pools): crafting machines per node")
+  print("       logistics cell list | scan | add | producer | teach | makes | del")
   print("       logistics rename <name> | rename --clear")
 end
 
@@ -588,6 +591,8 @@ elseif command == "craft" then
   import("logistics_craft_cli").run(options.words, function() return connect(options) end)
 elseif command == "order" or command == "orders" then
   import("logistics_craft_cli").orders(options.words, function() return connect(options) end)
+elseif command == "cell" then
+  import("logistics_craft_cli").cells(options.words)
 elseif command == "capabilities" or command == "pools" then
   import("logistics_craft_cli").capabilities(function() return connect(options) end)
 elseif command == nil or REMOTE_COMMANDS[command] then
