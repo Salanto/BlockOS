@@ -168,7 +168,8 @@ function logistics_ports.new(config, save)
             had = had + stack.count
           end
         end
-        if count == had + 1 then
+        -- The marker went in (one more), or came out of a port holding items (one fewer).
+        if count == had + (marked.out and -1 or 1) then
           changed[#changed + 1] = name
         end
       end

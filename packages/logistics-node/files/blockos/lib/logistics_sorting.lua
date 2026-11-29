@@ -556,6 +556,20 @@ function logistics_sorting.push_marker(inventories, port_handle, on_move)
       end
     end
   end
+  -- Nothing to put in, but the port holds items (an access point's input that went there
+  -- before pairing): take one out into an input or output instead; the controller then
+  -- looks for the block on the main cable that has one fewer.
+  local ok, slots = pcall(port.source.list, port.handle)
+  for _, stack in pairs(ok and slots or {}) do
+    local item = logistics.item_key(stack)
+    for _, block in ipairs(inventories) do
+      local is_other = block.role == "input" or block.role == "output"
+      if is_other and block.source == port.source and can_move(block.source)
+        and take_from(port, block, item, 1, on_move) > 0 then
+        return { item = item, out = true }
+      end
+    end
+  end
   return nil, "nothing in its chests to mark the port with"
 end
 

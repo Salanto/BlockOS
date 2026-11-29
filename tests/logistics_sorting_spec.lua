@@ -442,5 +442,14 @@ return function(t)
     local none, err = import("logistics_sorting").push_marker(inventories, "port")
     t.eq(none, nil)
     t.ok(err:find("nothing in its chests", 1, true), err)
+    -- An access point whose input already went into the port: one comes out instead.
+    chests.port.slots = { [1] = { name = "cobblestone", count = 3 } }
+    _, _, _, inventories = import("logistics_sources").read_all({ inventory },
+      function(handle) return logistics.role_of(config, handle) end)
+    local out = assert(import("logistics_sorting").push_marker(inventories, "port"))
+    t.eq(out.item, "cobblestone")
+    t.eq(out.out, true, "the controller looks for one fewer")
+    t.eq(count_in(chests.port, "cobblestone"), 2)
+    t.eq(count_in(chests.pickup, "cobblestone"), 1)
   end)
 end
