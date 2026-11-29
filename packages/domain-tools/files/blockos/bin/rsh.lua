@@ -55,13 +55,19 @@ term.clear()
 draw_bar()
 local reason
 local ping = os.startTimer(remote_shell.PING_SECONDS)
+-- When the target last said anything, and whether it answers pings (older versions do
+-- not, and their silence means nothing).
+local heard_at, answers_pings = os.clock(), false
 while true do
   local event = table.pack(os.pullEventRaw())
   local name = event[1]
   if name == "rednet_message" and event[2] == id and event[4] == remote_shell.PROTOCOL then
     local parsed = wire.parse(event[3], "event", remote_shell.SCHEMA)
     if parsed and parsed.data.session == session then
-      if parsed.topic == "frame" then
+      heard_at = os.clock()
+      if parsed.topic == "pong" then
+        answers_pings = true
+      elseif parsed.topic == "frame" then
         remote_shell.draw(parsed.data)
         draw_bar()
       elseif parsed.topic == "closed" then
@@ -76,6 +82,10 @@ while true do
   elseif name == "key" and event[2] == keys.f12 then
     send(remote_shell.input(session, "terminate"))
   elseif name == "timer" and event[2] == ping then
+    if answers_pings and os.clock() - heard_at > remote_shell.VIEWER_TIMEOUT then
+      reason = target .. " stopped answering (restarting or unloaded?)"
+      break
+    end
     send(wire.event("ping", { session = session }))
     ping = os.startTimer(remote_shell.PING_SECONDS)
   elseif remote_shell.INPUT_EVENTS[name] then

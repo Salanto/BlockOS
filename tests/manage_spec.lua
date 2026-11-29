@@ -110,4 +110,23 @@ return function(t)
     t.eq(last_event(sent).topic, "closed", "the program ended, so the session closed")
     t.eq(server.count(), 0)
   end)
+
+  t.it("a ping is answered, and a ping for a lost session closes the viewer", function()
+    local manage, _, _, import = new_manage()
+    local server, sent, remote_shell = new_server(import)
+    local wire = import("wire")
+    local opened = assert(manage.handlers(server).shell_open(ROOT, { width = 30, height = 10 }))
+    local function ping(session)
+      return wire.event("ping", { session = session })
+    end
+    server.handle("rednet_message", 5, ping(opened.session), remote_shell.PROTOCOL)
+    t.eq(last_event(sent).topic, "pong")
+    t.eq(server.count(), 1)
+
+    server.handle("rednet_message", 5, ping("gone"), remote_shell.PROTOCOL)
+    local answer = last_event(sent)
+    t.eq(answer.topic, "closed", "the computer restarted: the viewer is told")
+    t.eq(answer.data.session, "gone")
+    t.eq(sent[#sent].id, 5)
+  end)
 end
