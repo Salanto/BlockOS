@@ -272,4 +272,33 @@ return function(t)
     t.eq(#hub.list_storages(), 1, "the hub keeps the last list")
   end)
 
+  t.it("a storage side that sees no chests moves to the modem that does", function()
+    local node_module = t.fresh_import()("logistics_node")
+    local seen = { top = { "minecraft:chest_1", "minecraft:chest_2" }, bottom = { "computer_5" } }
+    local types = { ["minecraft:chest_1"] = "inventory", ["minecraft:chest_2"] = "inventory",
+      computer_5 = "computer" }
+    local function modem(side)
+      return {
+        isWireless = function() return false end,
+        getNamesRemote = function() return seen[side] end,
+        hasTypeRemote = function(name, kind) return types[name] == kind end,
+      }
+    end
+    local api = {
+      isPresent = function(side) return seen[side] ~= nil end,
+      hasType = function(side, kind) return kind == "modem" and seen[side] ~= nil end,
+      wrap = function(side) return modem(side) end,
+    }
+    -- Picked at the first start, before the chest cable was there: the main cable.
+    local verdict, side = node_module.check_side({ storage_side = "bottom" }, api)
+    t.eq(verdict, "switch")
+    t.eq(side, "top")
+    verdict = node_module.check_side({ storage_side = "bottom", side_by_hand = true }, api)
+    t.eq(verdict, "hint", "set by hand: only a hint")
+    t.eq(node_module.check_side({ storage_side = "top" }, api), nil, "right: nothing")
+    seen.bottom[#seen.bottom + 1] = "minecraft:chest_9"
+    types["minecraft:chest_9"] = "inventory"
+    t.eq(node_module.check_side({ storage_side = "bottom" }, api), nil,
+      "a side that sees chests is never switched")
+  end)
 end

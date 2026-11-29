@@ -543,6 +543,7 @@ local function set_node_side(side)
   end
   node.config.storage_side = side
   node.config.is_shared = nil
+  node.config.side_by_hand = true -- the node never switches it by itself
   node.save()
   net.close_side(side)
   blockos.services.restart("logistics-node")

@@ -267,8 +267,38 @@ local function run(ctx)
   -- No storage modem at the first start (the cable came later): keep looking, and
   -- start over with the scoped view once one shows up.
   local rounds_since_detect = 0
+  -- A storage side that sees no chests while another wired modem does: switch to it when
+  -- the side was picked automatically, else (set with `logistics node side`) say so.
+  local function check_storage_side()
+    local verdict, side = logistics_node.check_side(config)
+    local notices = import("notices")
+    if verdict == "switch" then
+      local old = config.storage_side
+      config.storage_side, config.is_shared = side, nil
+      save()
+      if old and old ~= side then
+        import("net").close_side(old, true) -- the old one carries rednet again
+      end
+      import("net").close_side(side)
+      notices.clear("logistics_side")
+      error("the chests are on the " .. side .. " modem, not " .. tostring(old)
+        .. "; storage network moved there, starting over", 0)
+    elseif verdict == "hint" then
+      notices.set("logistics_side", "Logistics: the storage modem (" .. tostring(
+        config.storage_side) .. ") sees no chests, the " .. side .. " modem does: 'logistics"
+        .. " node side " .. side .. "'", "warn")
+    else
+      notices.clear("logistics_side")
+    end
+  end
+
   local function redetect()
     if config.storage_side then
+      rounds_since_detect = rounds_since_detect + 1
+      if rounds_since_detect >= DISCOVER_ROUNDS then
+        rounds_since_detect = 0
+        check_storage_side()
+      end
       return
     end
     rounds_since_detect = rounds_since_detect + 1

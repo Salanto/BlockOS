@@ -58,6 +58,38 @@ logistics_node.env = {
 -- Choosing the storage modem (setup without questions)
 ------------------------------------------------------------------------------
 
+--- Check the storage side against what the modems see now (every few minutes): the side
+-- was picked at the first start, maybe before the chest cable was connected.
+-- @tparam table config The node config ({ storage_side, side_by_hand? }).
+-- @tparam[opt] table api The peripheral API.
+-- @treturn string|nil "switch" (picked automatically and its modem sees no chests while
+--   another one does: take that one), "hint" (set by hand: only say where the chests
+--   are), or nil (all fine)
+-- @treturn string|nil the side where the chests are
+function logistics_node.check_side(config, api)
+  api = api or peripheral
+  local sides = logistics_node.detect_sides(api)
+  local found = sides.storage_side
+  if not found or found == config.storage_side or sides.is_shared then
+    return nil
+  end
+  local current = config.storage_side
+  local seen = 0
+  local modem = current and api.isPresent(current) and api.hasType(current, "modem")
+    and api.wrap(current) or nil
+  if modem and modem.getNamesRemote then
+    for _, name in ipairs(modem.getNamesRemote()) do
+      if modem.hasTypeRemote(name, "inventory") then
+        seen = seen + 1
+      end
+    end
+  end
+  if seen > 0 then
+    return nil -- it sees chests: whatever it is, it was chosen with reason
+  end
+  return config.side_by_hand and "hint" or "switch", found
+end
+
 --- Work out which modem is the storage network: the wired modem that sees
 -- inventories. The other modem (wired or wireless) is the main network.
 -- @tparam[opt] table api The peripheral API.
