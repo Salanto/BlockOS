@@ -325,7 +325,10 @@ end
 -- it holds.
 local function show_chest(connection, query)
   local row, err = connection.call("inspect", { storage = query })
-  if not row then
+  if not row and tostring(err):find("unknown operation", 1, true) then
+    return fail("The controller or that chest's node runs an older BlockOS: run 'pkg update'"
+      .. " there, then try again.")
+  elseif not row then
     return fail(err)
   end
   ui.title("Chest " .. tostring(row.label))

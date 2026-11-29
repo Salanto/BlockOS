@@ -404,7 +404,16 @@ function logistics_tool.run(connection)
   local function inventory_card(row)
     while true do
       local info, err = connection.call("inspect", { storage = storage_ref(row) })
-      if not info then
+      if not info and tostring(err):find("unknown operation", 1, true) then
+        -- The controller or the chest's node runs a version from before inventory cards:
+        -- the card still opens with what the list knows, and says what to update.
+        info = {}
+        for key, value in pairs(row) do
+          info[key] = value
+        end
+        info.items, info.older = {}, "Contents unknown: the controller or node "
+          .. tostring(row.node) .. " runs an older BlockOS (pkg update there)."
+      elseif not info then
         return set_message(err, "error")
       end
       row = info
@@ -416,7 +425,7 @@ function logistics_tool.run(connection)
         rules = rules .. ", the other half of " .. info.twin_of .. " (counted there)"
       end
       local text = string.format("%s on %s: %s%s, %s.\n%s", info.handle, info.node, info.role,
-        rules, describe_fill(info), logistics_tool.describe_contents(info))
+        rules, describe_fill(info), info.older or logistics_tool.describe_contents(info))
       local suggestion = logistics_tool.suggest_label(info)
       local labels, actions = {}, {}
       local function action(label, fn)
