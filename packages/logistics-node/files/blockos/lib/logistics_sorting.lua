@@ -83,10 +83,53 @@ local function storage_targets(inventories, source, item, purpose)
 end
 
 -- Move one input slot into storage. Returns moves made and the first error.
-local function sort_slot(inventories, input, slot, stack, moves_left, on_move)
+-- Does a chest of this node have a filter that takes the item?
+local function has_local_filter(inventories, key)
+  for _, inventory in ipairs(inventories) do
+    if inventory.role == "storage" and not inventory.twin_of and not inventory.hold
+      and inventory.filter and logistics.filter_accepts(inventory.filter, key) then
+      return true
+    end
+  end
+  return false
+end
+
+-- An item a filtered chest on another node takes (away(key) is true) goes from an input
+-- into this node's port, for the controller to carry there; counted in `sent`.
+local function send_away(inventories, input, slot, stack, on_move, sent)
+  local port = nil
+  for _, inventory in ipairs(inventories) do
+    if inventory.role == "port" and inventory.source == input.source then
+      port = inventory
+      break
+    end
+  end
+  if not port then
+    return false
+  end
+  local key = logistics.item_key(stack)
+  local ok, moved = move(input, port, slot, stack)
+  if not ok or (moved or 0) == 0 then
+    return false
+  end
+  sent[key] = (sent[key] or 0) + moved
+  if on_move then
+    on_move(input.handle, port.handle, key, moved)
+  end
+  return true
+end
+
+local function sort_slot(inventories, input, slot, stack, moves_left, on_move, options)
   local remaining = stack.count
   local moves = 0
   local key = logistics.item_key(stack)
+  -- Filtered chests win across the network: an item another node has a filtered chest
+  -- for (and this one has not) leaves through the port instead of into local storage.
+  if options.away and input.role == "input" and options.away(key)
+    and not has_local_filter(inventories, key)
+    and send_away(inventories, input, slot, stack, on_move, options.sent) then
+    return 1, nil
+  end
   for _, target in ipairs(storage_targets(inventories, input.source, key, "store")) do
     if remaining <= 0 or moves >= moves_left then
       break
@@ -108,11 +151,15 @@ end
 -- @tparam {table...} inventories From logistics_sources.read_all.
 -- @tparam[opt] function on_move function(from, to, item, count), per move made
 -- @tparam[opt] boolean skip_ports Leave ports alone (an item is crossing right now).
+-- @tparam[opt] function away function(item) -> true when a filtered chest on another node
+--   takes it: from an input it goes into the port instead (see sort_slot)
 -- @treturn number Moves made.
 -- @treturn {table...} failures: { handle, error }, for the log
-function logistics_sorting.sort_inputs(inventories, on_move, skip_ports)
+-- @treturn table [item] = count put into the port for other nodes
+function logistics_sorting.sort_inputs(inventories, on_move, skip_ports, away)
   local moves = 0
   local failures = {}
+  local options = { away = away, sent = {} }
   for _, input in ipairs(inventories) do
     local is_input = input.role == "input" or (input.role == "port" and not skip_ports)
     if is_input and can_move(input.source) then
@@ -122,10 +169,10 @@ function logistics_sorting.sort_inputs(inventories, on_move, skip_ports)
       else
         for slot, stack in pairs(slots) do
           if moves >= logistics_sorting.MAX_MOVES then
-            return moves, failures
+            return moves, failures, options.sent
           end
           local made, err = sort_slot(inventories, input, slot, stack,
-            logistics_sorting.MAX_MOVES - moves, on_move)
+            logistics_sorting.MAX_MOVES - moves, on_move, options)
           moves = moves + made
           if err then
             failures[#failures + 1] = { handle = tostring(input.handle), error = err }
@@ -135,7 +182,7 @@ function logistics_sorting.sort_inputs(inventories, on_move, skip_ports)
       end
     end
   end
-  return moves, failures
+  return moves, failures, options.sent
 end
 
 local function find_block(inventories, role, handle)

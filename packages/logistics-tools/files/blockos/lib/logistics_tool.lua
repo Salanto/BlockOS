@@ -441,7 +441,6 @@ function logistics_tool.run(connection)
       local text = string.format("%s%s on %s: %s%s, %s.\n%s", note and (note .. "\n") or "",
         info.handle, info.node, info.role, rules, describe_fill(info),
         info.older or logistics_tool.describe_contents(info))
-      note = nil
       local suggestion = logistics_tool.suggest_label(info)
       local labels, actions = {}, {}
       local function action(label, fn)

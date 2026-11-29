@@ -553,6 +553,11 @@ CraftNet holds for orders (made items waiting for the order or the parent recipe
 them), and BlockOS takes from it last. Put hold chests outside AE2, so ME crafting and
 terminals cannot use held items.
 
+Filtered chests win across the whole network: an item dropped into any node's input goes
+to a node with a filtered chest for it (through the ports, so they must be paired), unless
+the node it came in on has one itself. Without a filtered chest anywhere it stays on its
+own node, as before.
+
 **The ME system (`logistics-me`).** Install `logistics-me` on a node whose storage
 network has an Advanced Peripherals ME Bridge: the whole ME system becomes one storage block
 (its items count, requests take from it, inputs are sorted into it), and it crafts for

@@ -190,6 +190,8 @@ logistics_client.NODE_OPS = {
   } },
   -- What one inventory holds (identifying it), read-only.
   inspect = { args = { "storage" }, timeout = 8, schema = { storage = BLOCK } },
+  -- The filters of storage chests on other nodes: items they take go there from inputs.
+  away_sync = { args = { "items" }, schema = { items = { type = "table" } } },
   -- How many of each item to keep in this node's hold chests (what CraftNet holds).
   hold_sync = { args = { "items" }, schema = { items = { type = "table" } } },
   find_start = { args = { "id" }, timeout = 8, schema = { id = SEARCH } },

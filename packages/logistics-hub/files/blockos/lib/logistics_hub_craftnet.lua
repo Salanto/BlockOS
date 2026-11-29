@@ -574,6 +574,30 @@ function logistics_hub_craftnet.attach(hub, internal)
   -- Hold chests: tell each node that has one how many of each held item to keep there
   -- (out of reach of AE2, terminals and players). Held items are given to the nodes with
   -- a hold chest that store them, by name. Sent when it changes, and every minute.
+  -- Filtered chests win across the network: every node with a port learns the filters of
+  -- the other nodes' storage chests, so its inputs send those items there (sent when it
+  -- changes, and every minute).
+  local away_sent = {}
+  local function sync_away(now)
+    for name, entry in pairs(hub.nodes) do
+      local has_port = false
+      for _, block in ipairs(entry.report.blocks or {}) do
+        if block.role == "port" then
+          has_port = true
+        end
+      end
+      if has_port and not internal.is_stale(entry) and entry.proxy and entry.proxy.away_sync then
+        local items = hub.filters_elsewhere(name)
+        local key = table.concat(items, ",")
+        local sent = away_sent[name]
+        if not sent or sent.key ~= key or now - sent.at >= 60 then
+          away_sent[name] = { key = key, at = now }
+          defer(function() entry.proxy.away_sync(items) end)
+        end
+      end
+    end
+  end
+
   local sync_holds
   local hold_sent = {}
   function sync_holds(now)
@@ -635,6 +659,7 @@ function logistics_hub_craftnet.attach(hub, internal)
     end
     stop_strays(now)
     sync_holds(now)
+    sync_away(now)
     hub.save_book()
   end
 

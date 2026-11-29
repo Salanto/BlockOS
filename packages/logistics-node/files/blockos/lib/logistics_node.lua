@@ -189,10 +189,22 @@ function logistics_node.new(options)
     local now = logistics_node.env.clock()
     if now >= node.sort_paused_until then
       local skip_ports = node.ports_held()
-      local _, sort_failures = node.lock.exclusive(logistics_sorting.sort_inputs, inventories,
-        record_move, skip_ports)
+      -- Items a filtered chest on another node takes leave through the port (not while a
+      -- crossing holds it); the controller carries them there right after.
+      local away = nil
+      if not skip_ports and next(node.away_filters) and node.deposit then
+        away = function(key) return logistics.filter_accepts(node.away_filters, key) end
+      end
+      local _, sort_failures, sent = node.lock.exclusive(logistics_sorting.sort_inputs,
+        inventories, record_move, skip_ports, away)
       for _, failure in ipairs(sort_failures) do
         failures[#failures + 1] = failure
+      end
+      if sent and next(sent) then
+        local ok, err = pcall(node.deposit, sent)
+        if not ok and log then
+          log.warn("sending items to their filtered chests: %s", tostring(err))
+        end
       end
     end
     log_failures(failures)
@@ -419,6 +431,20 @@ function logistics_node.new(options)
       end
     end
     return false
+  end
+
+  --- Filters of storage chests on other nodes ({ entry... }), sent by the controller: an
+  -- item they take, and no chest here filters for, goes there from this node's inputs.
+  node.away_filters = {}
+  function node.away_sync(items)
+    local clean = {}
+    for _, entry in ipairs(type(items) == "table" and items or {}) do
+      if type(entry) == "string" and #clean < 256 then
+        clean[#clean + 1] = entry
+      end
+    end
+    node.away_filters = clean
+    return true
   end
 
   --- What to keep in the hold chests ([item] = count), sent by the controller.

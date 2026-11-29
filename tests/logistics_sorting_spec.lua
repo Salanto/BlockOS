@@ -375,4 +375,33 @@ return function(t)
       + (chests.single.slots[1] and chests.single.slots[1].count or 0)
     t.eq(left_over, 10, "60 real items, 50 taken")
   end)
+  t.it("an item a filtered chest elsewhere takes leaves through the port", function()
+    local import = t.fresh_import()
+    local chests = {
+      storage_plain = { size = 4, slots = {} },
+      storage_dirt = { size = 4, slots = {} },
+      pickup = { size = 4, slots = { [1] = { name = "iron", count = 10 },
+        [2] = { name = "dirt", count = 3 } } },
+      port = { size = 4, slots = {} },
+    }
+    local inventory = import("storage_sources/inventory")
+    inventory.peripheral = fake_network(chests)
+    local logistics = import("logistics")
+    local config = logistics.normalise_node({})
+    logistics.set_storage(config, "pickup", "input")
+    logistics.set_storage(config, "port", "port")
+    local _, _, _, inventories = import("logistics_sources").read_all({ inventory },
+      function(handle) return logistics.role_of(config, handle) end)
+    with_rules(inventories, { storage_dirt = { filter = { "dirt" } } })
+    -- Another node has filtered chests for iron and for dirt.
+    local away = function(key) return key == "iron" or key == "dirt" end
+    local _, failures, sent = import("logistics_sorting").sort_inputs(inventories, nil, false,
+      away)
+    t.eq(#failures, 0)
+    t.eq(sent.iron, 10, "iron goes to the other node's filtered chest")
+    t.eq(count_in(chests.port, "iron"), 10, "through this node's port")
+    t.eq(count_in(chests.storage_plain, "iron"), 0, "not into local plain storage")
+    t.eq(sent.dirt, nil, "a filtered chest here wins for dirt")
+    t.eq(count_in(chests.storage_dirt, "dirt"), 3)
+  end)
 end

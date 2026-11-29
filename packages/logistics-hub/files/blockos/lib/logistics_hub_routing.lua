@@ -365,9 +365,22 @@ function logistics_hub_routing.attach(hub, internal)
     return entry ~= nil and entry.report.kind ~= "crafting" and not is_stale(entry)
   end
 
-  --- Where a crafting-only node's results go: the storage node that already holds the
-  -- most of the item, else the first by name.
-  -- @tparam string from The crafting node.
+  -- Does one of a node's storage chests have a filter that takes the item?
+  local function filters_for(name, item)
+    for _, block in ipairs(hub.nodes[name].report.blocks or {}) do
+      if block.role == "storage" and not block.hold and not block.twin_of
+        and type(block.filter) == "table" and #block.filter > 0
+        and logistics.filter_accepts(block.filter, item) then
+        return true
+      end
+    end
+    return false
+  end
+
+  --- Where items sent home go (results of a crafting-only node, items a node's inputs
+  -- send to a filtered chest): a node with a filtered chest that takes the item first,
+  -- else the storage node that already holds the most of it, else the first by name.
+  -- @tparam string from The node they come from.
   -- @tparam string item
   -- @treturn string|nil
   function hub.home_for(from, item)
@@ -375,12 +388,38 @@ function logistics_hub_routing.attach(hub, internal)
     for _, name in ipairs(live_names()) do
       if name ~= from and stores(name) then
         local count = stored_on(name, item)
+        if filters_for(name, item) then
+          count = math.huge -- a filtered chest for it always wins
+        end
         if count > best_count then
           best, best_count = name, count
         end
       end
     end
     return best
+  end
+
+  --- The filters of storage chests on every node but `name` (what its inputs send away).
+  -- @tparam string name
+  -- @treturn {string...}
+  function hub.filters_elsewhere(name)
+    local list, seen = {}, {}
+    for _, other in ipairs(live_names()) do
+      if other ~= name and stores(other) then
+        for _, block in ipairs(hub.nodes[other].report.blocks or {}) do
+          if block.role == "storage" and not block.hold and type(block.filter) == "table" then
+            for _, entry in ipairs(block.filter) do
+              if not seen[entry] then
+                seen[entry] = true
+                list[#list + 1] = entry
+              end
+            end
+          end
+        end
+      end
+    end
+    table.sort(list)
+    return list
   end
 
   --- A crafting-only node sends what waits in its port home (results, leftovers, scrap).

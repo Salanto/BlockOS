@@ -766,4 +766,22 @@ return function(t)
     t.eq(direct.tag, "4.1")
     t.eq(#sent, 1)
   end)
+  t.it("a node with a filtered chest for an item is its home, before the fullest one", function()
+    local import = t.fresh_import()
+    import("roles").env.is_joined = function() return false end
+    import("logistics_alarms").env.broadcast = function() end
+    local hub = import("logistics_hub").new({ config = {}, save = function() return true end })
+    local IRON = "minecraft:iron_ingot"
+    local function report(name, iron, blocks)
+      hub.update(name, { totals = { [IRON] = { count = iron, label = "Iron" } },
+        blocks = blocks, poll_seconds = 1000, kind = "storage" }, {})
+    end
+    report("node01", 500, { { handle = "chest_1", role = "storage" },
+      { handle = "port_1", role = "port" } })
+    report("storage-color", 0, { { handle = "chest_9", role = "storage", filter = { IRON } } })
+    t.eq(hub.home_for("other", IRON), "storage-color", "the filter wins over 500 elsewhere")
+    t.eq(hub.home_for("other", "minecraft:dirt"), "node01", "no filter: the fullest")
+    t.eq(table.concat(hub.filters_elsewhere("node01"), ","), IRON, "what node01 sends away")
+    t.eq(#hub.filters_elsewhere("storage-color"), 0, "nothing for the node with the filter")
+  end)
 end
