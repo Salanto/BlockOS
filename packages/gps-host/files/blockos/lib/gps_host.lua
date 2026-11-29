@@ -62,7 +62,7 @@ end
 -- @treturn string|nil the side
 function gps_host.find_modem(api)
   api = api or peripheral
-  for _, side in ipairs(rs.getSides()) do
+  for _, side in ipairs(redstone.getSides()) do
     if api.getType(side) == "modem" and api.call(side, "isWireless") then
       return side
     end
