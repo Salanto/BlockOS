@@ -464,4 +464,32 @@ return function(t)
     t.eq(world.store[SCRAP], 0, "nothing left in storage")
   end)
 
+  t.it("group references may name their node: @craft-a/mixers:2", function()
+    local crafter_module = t.fresh_import()("logistics_crafter")
+    local group, position, node = crafter_module.group_ref("@craft-a/mixers:2")
+    t.eq(group, "mixers")
+    t.eq(position, 2)
+    t.eq(node, "craft-a")
+    group, position, node = crafter_module.group_ref("@mixers")
+    t.eq(group, "mixers")
+    t.eq(position, 1)
+    t.eq(node, nil)
+    t.eq(crafter_module.group_ref("chest_3"), nil, "a plain block")
+    t.eq(crafter_module.group_ref("craft-a/mixers"), nil, "needs the @")
+  end)
+
+  t.it("persisted tables load a default and save atomically", function()
+    local import = t.fresh_import()
+    local logistics = import("logistics")
+    local path = "/sandbox/persisted-test"
+    if fs.exists(path) then
+      fs.delete(path)
+    end
+    local store = logistics.persisted(path, { fresh = true })
+    t.eq(store.state.fresh, true, "missing file: the default")
+    assert(store.save({ count = 3 }))
+    t.eq(store.state.count, 3)
+    t.eq(logistics.persisted(path, {}).state.count, 3, "read back")
+    t.eq(logistics.persisted("/sandbox/none-here").state, nil, "no default: nil")
+  end)
 end

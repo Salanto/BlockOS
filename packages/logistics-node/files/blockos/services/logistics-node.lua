@@ -137,21 +137,8 @@ local function run(ctx)
     local book_path = import("paths").top(BOOK_FILE)
     hub = logistics_hub.new({
       -- CraftNet orders work without a controller too (one node crafting for itself).
-      library = (function()
-        local library_path = import("paths").top(LIBRARY_FILE)
-        return {
-          state = fs.exists(library_path) and fsx.read_table(library_path) or nil,
-          save = function(state)
-            return pcall(fsx.write_table, library_path, state)
-          end,
-        }
-      end)(),
-      book = {
-        state = fs.exists(book_path) and fsx.read_table(book_path) or nil,
-        save = function(state)
-          return pcall(fsx.write_table, book_path, state)
-        end,
-      },
+      library = logistics.persisted(import("paths").top(LIBRARY_FILE)),
+      book = logistics.persisted(book_path),
       config = levels,
       save = function()
         if pcall(fsx.write_table, levels_path, levels) then

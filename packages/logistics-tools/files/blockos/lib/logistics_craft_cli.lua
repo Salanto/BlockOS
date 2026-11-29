@@ -180,6 +180,21 @@ function logistics_craft_cli.capabilities(connect)
     end
     ui.print("  " .. (#units > 0 and table.concat(units, ", ") or "no machine units"), "dim")
   end
+  -- A station group name on several nodes reads like one pool, but each is its own.
+  local group_nodes = {}
+  for _, row in ipairs(map.nodes) do
+    for unit, figures in pairs(row.units) do
+      if unit:sub(1, 1) == "@" and not figures.kind then
+        group_nodes[unit] = (group_nodes[unit] or 0) + 1
+      end
+    end
+  end
+  for unit, nodes in pairs(group_nodes) do
+    if nodes > 1 then
+      ui.print(string.format("%s is a group on %d nodes: write @<node>/%s to mean one.", unit,
+        nodes, unit:sub(2)), "warn")
+    end
+  end
   ui.title("What the network can make")
   ui.print(string.format("%d items can be made.", map.craftable or 0))
   if map.single_node and #map.single_node > 0 then
@@ -434,8 +449,16 @@ local function crafter_here()
   return crafter
 end
 
--- A machine or block by name or label, on this node; "@group" and "@group:n" pass.
+-- A machine or block by name or label, on this node; "@group" and "@group:n" pass, also
+-- with this node's name in front ("@craft-a/mixers", kept as "@mixers").
 local function block_named(query)
+  local node_name, rest = tostring(query):match("^@([%w_%-]+)/(.+)$")
+  if node_name then
+    if node_name ~= import("net").self_name() then
+      return nil, "@" .. node_name .. "/... is a group on " .. node_name .. ", not here"
+    end
+    query = "@" .. rest
+  end
   if tostring(query):match("^@[%w_%-]+:?%d*$") then
     return query
   end

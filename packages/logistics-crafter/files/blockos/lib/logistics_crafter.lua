@@ -48,15 +48,19 @@ logistics_crafter.TEACH_SECONDS = 600
 --- Seconds between sending scrap found in storage to the recycler.
 logistics_crafter.RECYCLE_SECONDS = 30
 
---- Split a block reference: "@group:2" -> "group", 2; "@group" -> "group", 1.
+--- Split a block reference: "@group:2" -> "group", 2; "@group" -> "group", 1. The node
+-- may be named in front, "@craft-a/mixers", to tell groups of the same name apart.
 -- @treturn string|nil group name (nil for a plain block)
 -- @treturn number position in the station
+-- @treturn string|nil the node, when named
 function logistics_crafter.group_ref(ref)
-  local group, position = tostring(ref):match("^@([%w_%-]+):?(%d*)$")
-  if not group then
+  local text = tostring(ref)
+  local node, rest = text:match("^@([%w_%-]+)/(.+)$")
+  local group, position = ("@" .. (rest or text:sub(2))):match("^@([%w_%-]+):?(%d*)$")
+  if not group or text:sub(1, 1) ~= "@" then
     return nil
   end
-  return group, tonumber(position) or 1
+  return group, tonumber(position) or 1, node
 end
 
 --- Create a crafter.

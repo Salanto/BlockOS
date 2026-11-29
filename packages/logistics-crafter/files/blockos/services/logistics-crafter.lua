@@ -14,7 +14,7 @@ local GROUPS_FILE = "etc/blockos/logistics-machine-groups"
 local CELLS_FILE = "etc/blockos/logistics-cells"
 
 local function run(ctx)
-  local fsx = import("fsx")
+  local logistics = import("logistics")
   local rpc = import("rpc")
   local logistics_client = import("logistics_client")
   local logistics_crafter = import("logistics_crafter")
@@ -26,9 +26,10 @@ local function run(ctx)
   local services = import("services")
   local node = services.await("logistics.node")
 
-  local recipes = fs.exists(path) and fsx.read_table(path) or {}
-  local groups = fs.exists(groups_path) and fsx.read_table(groups_path) or {}
-  local cells = fs.exists(cells_path) and fsx.read_table(cells_path) or {}
+  local recipes_file = logistics.persisted(path, {})
+  local groups_file = logistics.persisted(groups_path, {})
+  local cells_file = logistics.persisted(cells_path, {})
+  local recipes, groups, cells = recipes_file.state, groups_file.state, cells_file.state
   local function save()
     -- Library recipes come from the hub again after a restart: not saved here.
     local own = {}
@@ -37,8 +38,7 @@ local function run(ctx)
         own[item] = recipe
       end
     end
-    local ok = pcall(fsx.write_table, path, own) and pcall(fsx.write_table, groups_path, groups)
-      and pcall(fsx.write_table, cells_path, cells)
+    local ok = recipes_file.save(own) and groups_file.save(groups) and cells_file.save(cells)
     if ok then
       return true
     end

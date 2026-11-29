@@ -189,7 +189,7 @@ all: moves between disks go through it), `lock`, `diskstore` (data on disk drive
 `alerts` (`alerts.raise`: tell the network's alert hub something needs
 attention; it routes to Discord, webhooks, mail, computers), `tab_app` (tabbed screens; when a
 tab's hints do not fit, the footer ends in `? More` and `?` lists every key),
-`discovery` (service lookup with a 60 s cache), `net.self_name`/`net.position`, service providers (`ctx.provide`, `services.await`).
+`logistics.persisted(path, default)` (a table in a file: `state`, `save(value)`), `discovery` (service lookup with a 60 s cache), `net.self_name`/`net.position`, service providers (`ctx.provide`, `services.await`).
 When the controller is unreachable, roles degrade open: stale role info is kept and roles open
 to everyone stay usable.
 

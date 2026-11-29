@@ -23,7 +23,30 @@
 --   controller       the controller's hostname once one was found (no lone mode after)
 -- @module logistics
 
+local fsx = import("fsx")
+
 local logistics = {}
+
+--- A table kept in a file (written atomically, so a chunk unload never leaves half a file).
+-- @tparam string path
+-- @param[opt] default What `state` is when the file is missing or unreadable.
+-- @treturn table { state, save(value) -> true | nil, err, path }
+function logistics.persisted(path, default)
+  local value = fs.exists(path) and fsx.read_table(path) or nil
+  local store = { path = path, state = value }
+  if value == nil then
+    store.state = default
+  end
+  function store.save(new_value)
+    local ok, err = pcall(fsx.write_table, path, new_value)
+    if not ok then
+      return nil, tostring(err)
+    end
+    store.state = new_value
+    return true
+  end
+  return store
+end
 
 ------------------------------------------------------------------------------
 -- Items and their variants

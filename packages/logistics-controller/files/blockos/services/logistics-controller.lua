@@ -60,7 +60,6 @@ local function merge_levels(config, levels)
 end
 
 local function run(ctx)
-  local fsx = import("fsx")
   local rpc = import("rpc")
   local wire = import("wire")
   local logistics = import("logistics")
@@ -85,9 +84,10 @@ local function run(ctx)
       log.warn("restored from a BAK- floppy: %s", table.concat(restored, ", "))
     end
   end
-  local config = logistics.normalise(fs.exists(path) and fsx.read_table(path) or {})
+  local config_file = logistics.persisted(path, {})
+  local config = logistics.normalise(config_file.state)
   local function save()
-    if pcall(fsx.write_table, path, config) then
+    if config_file.save(config) then
       return true
     end
     return nil, "could not save the controller config (is the disk full?)"
@@ -123,21 +123,8 @@ local function run(ctx)
   local ports = logistics_ports.new(config, save)
   local book_path = import("paths").top(BOOK_FILE)
   local hub = logistics_hub.new({
-    library = (function()
-      local library_path = import("paths").top(LIBRARY_FILE)
-      return {
-        state = fs.exists(library_path) and fsx.read_table(library_path) or nil,
-        save = function(state)
-          return pcall(fsx.write_table, library_path, state)
-        end,
-      }
-    end)(),
-    book = {
-      state = fs.exists(book_path) and fsx.read_table(book_path) or nil,
-      save = function(state)
-        return pcall(fsx.write_table, book_path, state)
-      end,
-    },
+    library = logistics.persisted(import("paths").top(LIBRARY_FILE)),
+    book = logistics.persisted(book_path),
     config = config,
     save = save,
     defer = defer,
@@ -150,14 +137,14 @@ local function run(ctx)
   })
 
   -- Nodes from before a restart: stale until they report, counted in the levels.
-  local nodes_path = import("paths").top(NODES_FILE)
-  hub.restore_nodes(fsx.read_table(nodes_path), function(id)
+  local nodes_file = logistics.persisted(import("paths").top(NODES_FILE))
+  hub.restore_nodes(nodes_file.state, function(id)
     return remote_proxy(rpc, id, logistics_client.NODE_PROTOCOL)
   end)
   local snapshot_due, snapshot_at = false, os.clock()
   local backup_at = -math.huge -- the first copy right away
   local function save_snapshot()
-    if pcall(fsx.write_table, nodes_path, hub.snapshot_nodes()) then
+    if nodes_file.save(hub.snapshot_nodes()) then
       snapshot_due, snapshot_at = false, os.clock()
     else
       log.warn("could not save the node snapshots (is the disk full?)")
