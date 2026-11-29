@@ -462,6 +462,32 @@ local function swap_in(staging, root, previous)
   fs.move(staging, root)
 end
 
+-- Removing only: delete the files no kept package owns, straight from the live tree.
+-- Used when the staged copy does not fit, so a full disk can still be freed up (staging
+-- copies every kept file first). Nothing new is written, so nothing can be broken: the
+-- files go first and packages.db last, and a crash in between leaves the package listed
+-- with files missing, which `pkg remove` finishes.
+local function remove_in_place(tree, db, root, progress)
+  progress("Removing files")
+  local current = pkg.installed(root)
+  for name, info in pairs(current) do
+    if not db[name] then
+      for _, relative in ipairs(info.files or {}) do
+        local path = fs.combine(root, relative)
+        if not tree[relative] and fs.exists(path) then
+          fs.delete(path)
+        end
+      end
+    end
+  end
+  local ok, err = pcall(fsx.write_table, fs.combine(root, "packages.db"), db)
+  if not ok then
+    return nil, "could not update the package list: " .. tostring(err)
+  end
+  reset_bootcount()
+  return true
+end
+
 local function write_missing_files(outside)
   for path, content in pairs(outside) do
     local destination = paths.top(path)
@@ -519,7 +545,9 @@ function pkg.apply(new_packages, options)
     end
   end
   ok, err = check_space(tree, root)
-  if not ok then
+  if not ok and #new_packages == 0 and next(removed) ~= nil then
+    return remove_in_place(tree, db, root, progress)
+  elseif not ok then
     return nil, err
   end
 

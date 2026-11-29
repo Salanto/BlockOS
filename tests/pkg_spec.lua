@@ -127,6 +127,34 @@ return function(t)
     t.ok(not pkg.apply({}, { remove = { "core" } }), "core must not be removable")
   end)
 
+  t.it("a full disk can still remove a package (in place, without staging)", function()
+    local import = t.fresh_import()
+    local pkg, paths = import("pkg"), import("paths")
+    pkg.apply({ core_package(import, "0.1.0") })
+    local shared = "blockos/lib/shared.lua"
+    local addon = make_package(import, "addon", "0.1.0",
+      { ["blockos/lib/addon.lua"] = "return {}", [shared] = "return 1" },
+      { depends = { core = ">=0.1" }, optional = true })
+    local other = make_package(import, "other", "0.1.0", { [shared] = "return 1" },
+      { depends = { core = ">=0.1" }, optional = true })
+    t.ok(pkg.apply({ addon, other }))
+    -- A full disk: rawset, as fs is read-only to luacheck.
+    local real_free = fs.getFreeSpace
+    rawset(fs, "getFreeSpace", function() return 0 end)
+    local ok, err = pcall(pkg.apply, {}, { remove = { "addon" } })
+    local installing_err = select(2, pkg.apply({ make_package(import, "more", "0.1.0",
+      { ["blockos/lib/more.lua"] = "return 1" }, { optional = true }) }))
+    rawset(fs, "getFreeSpace", real_free)
+    t.ok(ok and err, tostring(err))
+    t.eq(pkg.installed().addon, nil, "the package is gone")
+    t.ok(pkg.installed().other, "the other package stays")
+    t.ok(not fs.exists(paths.root() .. "/lib/addon.lua"))
+    t.ok(fs.exists(paths.root() .. "/lib/shared.lua"), "a file another package owns stays")
+    t.ok(fs.exists(paths.root() .. "/boot.lua"), "core files lost")
+    t.ok(not fs.exists(paths.staging()), "nothing staged")
+    t.ok(tostring(installing_err):find("not enough disk space"), "installs still check space")
+  end)
+
   t.it("a package that replaces another removes it but keeps shared files", function()
     local import = t.fresh_import()
     local pkg, paths = import("pkg"), import("paths")
