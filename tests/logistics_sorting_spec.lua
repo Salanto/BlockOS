@@ -338,6 +338,7 @@ return function(t)
       left = double, right = double, -- one double chest, a modem on each half
       other = { size = 54, slots = { [1] = { name = "iron", count = 20 } } }, -- looks the same
       single = { size = 27, slots = { [1] = { name = "iron", count = 20 } } },
+      out = { size = 2, slots = {} },
     }
     local inventory = import("storage_sources/inventory")
     inventory.peripheral = fake_network(chests)
@@ -360,11 +361,10 @@ return function(t)
     t.eq(right.twin_of, "left")
     -- Sorting and requests use one half only.
     local sorting = import("logistics_sorting")
-    chests.out = { size = 2, slots = {} }
     local logistics = import("logistics")
     local config = logistics.normalise_node({})
     logistics.set_storage(config, "out", "output")
-    totals, blocks, _, inventories = sources.read_all({ inventory }, function(handle)
+    totals, _, _, inventories = sources.read_all({ inventory }, function(handle)
       return logistics.role_of(config, handle)
     end, { twins = twins })
     t.eq(totals.iron.count, 60, "still counted once with an output around")
