@@ -368,6 +368,29 @@ return function(t)
     t.eq(hub.orders()[1].reason, "waiting for ingredients")
   end)
 
+  t.it("reservations hold for every caller: requests, supplies, programs", function()
+    local hub, world = crafting_hub({ claims = true })
+    world.stock[ZINC] = 3
+    world.report()
+    assert(hub.order(BRASS, 10))
+    local batch = hub.claim("smeltery", "a1", { [BRASS] = { runs = 8, makes = 1 } }).batches[1]
+    t.eq(hub.free_stock(ZINC), 0, "all 3 zinc reserved for the batch")
+    local refused, err = hub.request(ZINC, 1)
+    t.ok(not refused, "a program's request is capped too, not only a player's")
+    t.ok(err:find("reserved"), err)
+    local other, other_error = hub.supply("smeltery", ZINC, 2, "basin")
+    t.ok(not other, "a supply for another batch cannot take them")
+    t.ok(other_error:find("reserved"), other_error)
+    local _, own_error = hub.supply("smeltery", ZINC, 2, "basin", nil, batch.tag)
+    t.ok(not own_error:find("reserved"), "the batch they are reserved for may take them: "
+      .. own_error)
+    t.eq(hub.reserved_by(batch.tag)[ZINC], 3)
+    t.eq(next(hub.reserved_by("nope")), nil)
+    local may, others = hub.free_for(ZINC, nil, 3)
+    t.eq(may, 3)
+    t.eq(others, 0)
+  end)
+
   t.it("claims: player orders before refills; private nodes only serve their own", function()
     local hub, world = crafting_hub({ claims = true,
       config = { watches = { [BRASS] = { label = "Brass", limit = 10, refill_to = 20,

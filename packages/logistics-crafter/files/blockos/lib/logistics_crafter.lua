@@ -61,7 +61,7 @@ end
 --   groups   optional [name] = { station = { block... }... }, changed in place
 --   cells    optional [name] = cell definition (logistics_cells), changed in place
 --   save     function() -> true | nil, err (recipes and groups)
---   fetch    optional function(item, count, machine) -> { moved } | nil, err: bring an
+--   fetch    optional function(item, count, machine, tag?) -> { moved } | nil, err: bring an
 --            ingredient from other nodes (through the controller)
 --   clock    optional function() -> seconds
 --   log      optional { info, warn }
@@ -615,7 +615,7 @@ function logistics_crafter.new(options)
     if missing > 0 and not run.fetched and options.fetch then
       -- Once per step: the controller brings it from other nodes into the machine.
       run.fetched = true
-      local result = options.fetch(step.item, missing, machine)
+      local result = options.fetch(step.item, missing, machine, job.tag)
       run.supplied = run.supplied + (result and result.moved or 0)
       missing = step.count - run.supplied
     end

@@ -123,6 +123,26 @@ function logistics_hub_craftnet.attach(hub, internal)
     return math.max(0, stock - taken), taken
   end
 
+  --- How many of an item a caller may take: free stock plus what is set aside for it.
+  -- @tparam string item
+  -- @tparam[opt] function visible
+  -- @tparam[opt] number own Reserved or held items the caller may use as well.
+  -- @treturn number may take
+  -- @treturn number reserved and held for others
+  function hub.free_for(item, visible, own)
+    local free, taken = hub.free_stock(item, visible)
+    own = math.max(0, math.min(own or 0, taken))
+    return free + own, taken - own
+  end
+
+  --- What a batch reserved, by its tag: [item] = count (empty for an unknown tag).
+  -- @tparam[opt] string tag
+  -- @treturn table
+  function hub.reserved_by(tag)
+    local _, batch = book.by_tag(tag or "")
+    return batch and batch.reserved or {}
+  end
+
   local function crafting_of(name)
     local entry = hub.nodes[name]
     return entry and entry.report.crafting or nil
@@ -354,7 +374,8 @@ function logistics_hub_craftnet.attach(hub, internal)
       end
       local result, err
       if output then
-        result, err = hub.request(order.item, order.count, output)
+        result, err = hub.request(order.item, order.count, output, nil, nil,
+          { held = order.count })
       else
         err = "the output chest " .. tostring(order.output.handle) .. " is gone"
       end

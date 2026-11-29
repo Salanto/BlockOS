@@ -47,13 +47,13 @@ local function run(ctx)
 
   -- An ingredient this node lacks: the controller carries it from another node
   -- straight into the machine (a retry is safe: rpc runs a request once).
-  local function fetch(item, count, machine)
+  local function fetch(item, count, machine, tag)
     if not node.controller_id then
       return nil, "no controller to bring it from another node"
     end
     local hostname = import("net").self_name()
     return rpc.call(node.controller_id, logistics_client.PROTOCOL, "supply",
-      { node = hostname, item = item, count = count, target = machine },
+      { node = hostname, item = item, count = count, target = machine, tag = tag },
       { retries = 1, timeout = 30 })
   end
 

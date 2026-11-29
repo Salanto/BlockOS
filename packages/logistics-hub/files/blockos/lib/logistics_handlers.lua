@@ -78,6 +78,7 @@ local ARGS = {
     item = ITEM,
     count = { type = "number", min = 1 },
     target = { type = "string", max = 64 },
+    tag = { type = "string", optional = true, max = 16 }, -- the batch it is for
   },
   node = { node = { type = "string", max = 32 } },
 }
@@ -505,7 +506,8 @@ function logistics_handlers.new(hub)
       end
       return roles.info(logistics.NODE_ROLE_PREFIX .. node) == nil
     end
-    return hub.supply(args.node, args.item, math.floor(args.count), args.target, may_give)
+    return hub.supply(args.node, args.item, math.floor(args.count), args.target, may_give,
+      args.tag)
   end)
 
   --- Output chests with a position, nearest first when `near` is given.
@@ -572,16 +574,7 @@ function logistics_handlers.new(hub)
         return nil, output_error
       end
     end
-    -- Items reserved for crafting batches (or held for an order) are not for taking.
     local count = math.floor(args.count)
-    local free, reserved = hub.free_stock(item, visible)
-    if reserved > 0 and count > free then
-      if free < 1 then
-        return nil, string.format("all %s are reserved for crafting (%d)",
-          totals[item] and totals[item].label or item, reserved)
-      end
-      count = free
-    end
     local result, request_error = hub.request(item, count, output, visible, near)
     if not result then
       return nil, request_error

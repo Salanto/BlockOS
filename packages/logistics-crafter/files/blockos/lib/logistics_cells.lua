@@ -145,7 +145,8 @@ end
 --- Create the cell runner of a crafter.
 -- @tparam table options
 --   node    the logistics node (contents, retrieve, supply, stored)
---   fetch   optional function(item, count, block) -> { moved }: from other nodes
+--   fetch   optional function(item, count, block, tag?) -> { moved }: from other nodes,
+--           for the batch with that tag (it may use what was reserved for it)
 --   clock   function() -> seconds
 --   finish  function(job, state, why): end a job (the crafter's)
 --   note    optional function(level, format, ...)
@@ -266,7 +267,7 @@ function logistics_cells.new(options)
         missing = recipe.inputs[input] - pending[input]
       end
       if missing > 0 and options.fetch then
-        local result = options.fetch(input, missing, def.inbox)
+        local result = options.fetch(input, missing, def.inbox, job.tag)
         pending[input] = (pending[input] or 0) + (result and result.moved or 0)
         missing = recipe.inputs[input] - pending[input]
       end

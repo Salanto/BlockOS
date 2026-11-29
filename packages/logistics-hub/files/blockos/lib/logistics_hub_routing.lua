@@ -186,10 +186,21 @@ function logistics_hub_routing.attach(hub, internal)
   -- @tparam[opt] function visible Which nodes the caller may use.
   -- @tparam[opt] table near { x, y, z }: deliver to the nearest depot (output chest
   --   with a position) instead
-  -- @treturn[1] table { moved, output, output_label?, pos?, node, from? }
+  -- @tparam[opt] table extra { held = n }: may also take n items held for the caller (an
+  --   order delivering what was made for it)
+  -- @treturn[1] table { moved, output, output_label?, pos?, node, from?, capped? }
   -- @treturn[2] nil
   -- @treturn[2] string error message
-  function hub.request(item, count, output, visible, near)
+  function hub.request(item, count, output, visible, near, extra)
+    -- Items reserved for crafting batches or held for orders are not for taking.
+    local allowed, taken = hub.free_for(item, visible, extra and extra.held)
+    local capped = nil
+    if count > allowed then
+      if allowed < 1 then
+        return nil, string.format("all %s are reserved or held for crafting (%d)", item, taken)
+      end
+      count, capped = allowed, taken
+    end
     local name, err
     if output then
       name = output.node
@@ -246,6 +257,7 @@ function logistics_hub_routing.attach(hub, internal)
       from = source,
       output_label = output and output.label,
       pos = output and output.pos,
+      reserved = capped, -- set when the request was cut down to what is free
     }
   end
 
@@ -319,7 +331,14 @@ function logistics_hub_routing.attach(hub, internal)
   -- crafter when its own storage lacks it). Needs ports.
   -- @tparam[opt] function visible Which nodes may give (not other players' private
   --   nodes).
-  function hub.supply(node, item, count, target, visible)
+  function hub.supply(node, item, count, target, visible, tag)
+    -- A batch may use free stock and what was reserved for it, nothing reserved for
+    -- another batch.
+    local allowed = hub.free_for(item, visible, hub.reserved_by(tag)[item])
+    if allowed < 1 then
+      return nil, "the " .. item .. " left are reserved for other crafting batches"
+    end
+    count = math.min(count, allowed)
     local entry = hub.nodes[node]
     if not entry then
       return nil, "no node called " .. tostring(node)
