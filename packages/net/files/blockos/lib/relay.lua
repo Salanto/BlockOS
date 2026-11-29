@@ -67,13 +67,15 @@ end
 --- The modems to relay between: every modem open for rednet (storage cables a node keeps
 -- closed stay quiet).
 -- @tparam[opt] table api The peripheral API (tests pass their own).
+-- @tparam[opt] function is_open Whether a modem is open for rednet (default rednet.isOpen).
 -- @treturn {string...} sides or names
 -- @treturn boolean whether wired and wireless are both there (else relaying gains nothing)
-function relay.modems(api)
+function relay.modems(api, is_open)
   api = api or peripheral
+  is_open = is_open or rednet.isOpen
   local list, has_wired, has_wireless = {}, false, false
   for _, name in ipairs(api.getNames()) do
-    if api.getType(name) == "modem" and rednet.isOpen(name) then
+    if api.getType(name) == "modem" and is_open(name) then
       list[#list + 1] = name
       if api.call(name, "isWireless") then
         has_wireless = true
