@@ -34,6 +34,9 @@ logistics_hub.CRAFT_BACKOFF_SECONDS = 300
 --- Levels (alarms, keep-stocked) are checked at most this often: with many nodes a
 -- report arrives every second or so, and one check covers them all.
 logistics_hub.LEVELS_SECONDS = 2
+--- After a restart with saved nodes, levels wait at most this long for every known node
+-- to report once (until then the totals miss whatever the silent ones hold).
+logistics_hub.WARMUP_SECONDS = 30
 
 -- How many of an item a node has: its last report, minus moves made since that the
 -- report does not include yet (they wait in entry.pending until a report with their
@@ -277,11 +280,84 @@ function logistics_hub.new(options)
     end
     entry.pending = kept
     hub.nodes[name] = entry
+    if hub.warm then
+      hub.warm.waiting[name] = nil
+    end
     hub.note_crafting(entry)
     hub.check_nodes() -- a node that was stale is back
     record_moves(name, report.moves)
     hub.levels_due = true
     hub.check_levels_if_due()
+  end
+
+  ---------------------------------------------------------------------------
+  -- Surviving a restart
+  ---------------------------------------------------------------------------
+
+  --- Is the hub still waiting for known nodes after a restart? Alarms, alerts and
+  -- keep-stocked crafts wait meanwhile: with half the nodes missing, everything they
+  -- hold would look low for a moment.
+  -- @treturn boolean
+  function hub.is_warming()
+    local warm = hub.warm
+    if not warm then
+      return false
+    end
+    if next(warm.waiting) == nil or logistics_hub.env.clock() >= warm.until_clock then
+      hub.warm = nil
+      return false
+    end
+    return true
+  end
+
+  --- The nodes as they last reported, to save them (moves left out).
+  -- @treturn table [name] = { id, age, report }
+  function hub.snapshot_nodes()
+    local now = logistics_hub.env.clock()
+    local saved = {}
+    for name, entry in pairs(hub.nodes) do
+      if entry.proxy and entry.proxy.id then
+        local report = {}
+        for key, value in pairs(entry.report) do
+          if key ~= "moves" then
+            report[key] = value
+          end
+        end
+        saved[name] = { id = entry.proxy.id, age = now - entry.seen, report = report }
+      end
+    end
+    return { saved_at = os.epoch("utc"), nodes = saved }
+  end
+
+  --- Take back saved nodes at start. They count as stale (their items still count in
+  -- the levels, routing skips them) until they report again, and the levels wait for
+  -- them (is_warming).
+  -- @tparam table saved From snapshot_nodes.
+  -- @tparam function make_proxy function(computer id) -> proxy
+  function hub.restore_nodes(saved, make_proxy)
+    if type(saved) ~= "table" or type(saved.nodes) ~= "table" then
+      return
+    end
+    local now = logistics_hub.env.clock()
+    local down = math.max(0, (os.epoch("utc") - (tonumber(saved.saved_at) or 0)) / 1000)
+    local waiting = {}
+    for name, node in pairs(saved.nodes) do
+      local is_valid = type(node) == "table" and type(node.report) == "table"
+        and type(node.id) == "number"
+      if is_valid and not hub.nodes[name] then
+        hub.nodes[name] = {
+          name = name,
+          report = node.report,
+          proxy = make_proxy(node.id),
+          seen = now - (tonumber(node.age) or 0) - down,
+          pending = {},
+        }
+        waiting[name] = true
+      end
+    end
+    if next(waiting) then
+      hub.warm = { waiting = waiting, until_clock = now + logistics_hub.WARMUP_SECONDS }
+    end
   end
 
   --- Check the levels if a report came in and the last check is old enough (the

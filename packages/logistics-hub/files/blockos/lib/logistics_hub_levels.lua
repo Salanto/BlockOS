@@ -180,8 +180,12 @@ function logistics_hub_levels.attach(hub, internal)
   end
 
   --- Raise an alert for each node that stopped reporting, and resolve it when the
-  -- node is back (the controller calls this every couple of seconds).
+  -- node is back (the controller calls this every couple of seconds). Not while the hub
+  -- warms up: nodes saved from before a restart look stale until they report.
   function hub.check_nodes()
+    if hub.is_warming() then
+      return
+    end
     local list = {}
     for name, entry in pairs(hub.nodes) do
       local stale = is_stale(entry)
@@ -227,8 +231,13 @@ function logistics_hub_levels.attach(hub, internal)
     raise(list)
   end
 
-  --- Compare the merged totals with the watched items and raise alarms.
+  --- Compare the merged totals with the watched items and raise alarms. Waits while the
+  -- hub warms up after a restart (levels stay due and are checked once it is done).
   function hub.check_levels()
+    if hub.is_warming() then
+      hub.levels_due = true
+      return
+    end
     hub.levels_due, hub.levels_at = false, logistics_hub.env.clock()
     local states, changes = logistics.evaluate(config, hub.totals(), hub.states)
     hub.states = states
