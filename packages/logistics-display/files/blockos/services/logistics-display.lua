@@ -9,7 +9,7 @@
 --   "craftnet": orders and every crafting machine (logistics_craftnet_board); "master":
 --   nodes, levels, CraftNet and alerts on one screen (logistics_master_board).
 -- * Reactions: redstone outputs that stay on while an item is low, e.g. to run
---   a farm until it is refilled (`logistics react ...`).
+--   a farm until it is refilled (`logistics set react ...`).
 --
 -- Nothing here trusts an alert forever: the notice is checked against the hub's
 -- status, and reactions switch off when the hub stops answering (a farm should not

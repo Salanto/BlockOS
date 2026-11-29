@@ -6,7 +6,7 @@
 --                         result into the chest below
 --   bench forget <item>   drop a pattern
 --
--- Then teach the node the recipe by example (logistics craft teach <item> on the node),
+-- Then teach the node the recipe by example (logistics recipe <item> teach on the node),
 -- putting the ingredients into the chest above this turtle.
 
 local args = { ... }

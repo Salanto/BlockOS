@@ -449,8 +449,8 @@ credited to the oldest run waiting for it; byproducts just go to storage. A cell
 nothing for twice its usual time is stuck; after three times its runs fail (an alert) and
 the inbox is emptied into storage.
 
-**Setting up machines: `logistics craft scan`.** Place the machines, connect them to the
-node's storage cable and run `logistics craft scan` on the crafting node. It finds every
+**Setting up machines: `logistics machines scan`.** Place the machines, connect them to the
+node's storage cable and run `logistics machines scan` on the crafting node. It finds every
 machine block (inventories that are not containers, which the node otherwise leaves alone),
 groups the same ones (five furnaces become `@furnaces` with five stations) and, for what you
 tick, gives them the machine role. Run it again after placing more: new machines join their
@@ -461,12 +461,12 @@ taught recipe puts fuel in the fuel slot and the rest in the input slot.
 **Storage, crafting, or both.** A node is whatever its chests make it: storage chests make
 a storage node, machines with `logistics-crafter` a crafting node, both a combined node (most
 machine rooms: machines are fed from the node's own stock with one direct push).
-`logistics capabilities` shows each node's kind. A crafting-only node (machines and a port,
+`logistics machines` shows each node's kind. A crafting-only node (machines and a port,
 no storage) gets every ingredient through its port and sends results, leftovers and scrap to
 the storage node that already holds the most of them; whatever waits in its port is sent
 again every 30 seconds. Items in machines never count as stock. Crafting makes at most 32
 item moves per round, so a busy machine room never slows a node's sorting; when crafting
-uses most of a node's rounds, `logistics capabilities` suggests moving those machines to a
+uses most of a node's rounds, `logistics machines` suggests moving those machines to a
 crafting-only node.
 
 **The recipe library.** A recipe taught in a cell can be shared: `logistics library add
@@ -479,10 +479,22 @@ teaching needed. A second smelting cell anywhere doubles smelting without new re
 only one node (losing it stops that work), which library recipes have no machine yet, and
 which cells no recipe uses.
 
-**Chest filters and hold chests.** `logistics storage filter <chest> <item...>` limits a
+**The short commands.** `logistics get <item> [count] [output | here]` is the one way to
+get items: what is in stock is delivered now, and what is missing is made after it shows
+what that takes and you say yes (`--yes` or `-y` skips the question). `logistics chests`
+lists every chest and `logistics chest <chest>` shows one (add `role`, `label`, `pos`,
+`filter` or `hold` to change it). `logistics machines` shows every node's machines and, on a
+crafting node, its groups; `machines scan` sets new ones up. `logistics recipes` and
+`logistics recipe <item> [teach | new | edit | remove]` handle this node's recipes; `edit`
+changes one line at a time. Settings live under `logistics set sound | backup | name |
+react`. The old words (`request`, `storage`, `capabilities`, `craft teach`, `rename`, ...)
+still work for one release and print their new spelling. Everywhere, `remove` drops
+something (`del` and `forget` still work).
+
+**Chest filters and hold chests.** `logistics chest <chest> filter <item...>` limits a
 storage chest to some items (`mod:*` takes a whole mod): sorting puts those items there
-first and nothing else goes in; `filter <chest> clear` lifts it. `logistics storage hold
-<chest> on` makes a hold chest: sorting never fills it, the controller keeps there what
+first and nothing else goes in; `chest <chest> filter clear` lifts it. `logistics chest
+<chest> hold on` makes a hold chest: sorting never fills it, the controller keeps there what
 CraftNet holds for orders (made items waiting for the order or the parent recipe that needs
 them), and BlockOS takes from it last. Put hold chests outside AE2, so ME crafting and
 terminals cannot use held items.

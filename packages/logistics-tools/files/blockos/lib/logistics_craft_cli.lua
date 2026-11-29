@@ -4,18 +4,16 @@
 --   logistics craft                         what can be crafted, and the jobs
 --   logistics craft <item> [count]          start a job on the node with the recipe
 -- On a node with logistics-crafting (recipes live there, next to the machines):
---   logistics craft teach <item id>         do the craft once; the node learns it
---   logistics craft recipes | show <item>   the recipes, or one recipe's steps
---   logistics craft new <item id>           an empty recipe to add steps to
---   logistics craft step <item> add supply <ingredient> <count> <machine> [slot]
---   logistics craft step <item> add wait <result> <count> <block> [timeout]
---   logistics craft step <item> add retrieve <block>
---   logistics craft step <item> del <n>
---   logistics craft set <item> retries <n> | makes <n> | scrap <item...>
---   logistics craft set <item> machine <block> <@group[:n]>   use a group instead
---   logistics craft group <name> <block[,block...]>...       stations of a group
---   logistics craft group <name> | groups | group-del <name>
---   logistics craft forget <item> | cancel <item>
+--   logistics get <item> [n] [where]      from stock; the rest is made after a yes
+--   logistics recipes | recipe <item>       this node's recipes, or one recipe's steps
+--   logistics recipe <item> teach           do the craft once; the node learns it
+--   logistics recipe <item> new | edit      write one: an empty recipe, then its steps
+--   logistics recipe <item> add supply|wait|retrieve ... | remove <step n>
+--   logistics recipe <item> retries|makes <n> | scrap <item...> | machine <block> <@g>
+--   logistics recipe <item> remove          forget it
+--   logistics machines [scan]               machines and groups; scan sets them up
+--   logistics machines group <name> <block[,block...]>... | remove <group>
+--   (the old 'logistics craft ...' words still work for one release)
 -- A machine group lists interchangeable stations (one block each, or several in the
 -- same order, e.g. a depot and its output chest); each run takes a free station.
 -- @module logistics_craft_cli
@@ -80,7 +78,7 @@ local function overview(connection)
   end
   ui.title("Crafting (" .. connection.describe .. ")")
   if #recipes == 0 then
-    ui.print("No recipes yet: on a node with logistics-crafting, 'logistics craft teach <item>'.",
+    ui.print("No recipes yet: on a node with logistics-crafting, 'logistics recipe <item> teach'.",
       "dim")
   end
   ui.table({
@@ -148,7 +146,7 @@ local function list_orders(connection)
   end
 end
 
---- `logistics capabilities` (or `pools`): machine slots per node and in total.
+--- `logistics machines`: machine slots per node and in total (the capability map).
 -- @tparam function connect function() -> connection | nil
 function logistics_craft_cli.capabilities(connect)
   local connection = connect()
@@ -290,7 +288,7 @@ function logistics_craft_cli.library(words, connect)
       return fail(err)
     end
     ui.print("Every " .. def.kind .. " cell can make " .. recipe.item .. " now.", "ok")
-  elseif action == "del" and words[3] then
+  elseif (action == "remove" or action == "del") and words[3] then
     local ok, err = connection.call("library_del", { item = words[3] })
     if not ok then
       return fail(err)
@@ -367,6 +365,92 @@ local function show_order(connection, id)
   end
 end
 
+-- get's words: item, count, where, and --yes / -y anywhere.
+local function get_args(words)
+  local plain, is_sure = {}, false
+  for index = 2, #words do
+    if words[index] == "--yes" or words[index] == "-y" then
+      is_sure = true
+    else
+      plain[#plain + 1] = words[index]
+    end
+  end
+  return plain[1], math.max(1, math.floor(tonumber(plain[2]) or 1)), plain[3], is_sure
+end
+
+--- logistics get <item> [count] [output | here] [--yes]: what is in stock comes now,
+-- the rest is made (after showing what it takes and asking) and delivered when done.
+-- One command whether the item is in stock, partly, or not at all.
+-- @tparam table words
+-- @tparam function connect
+function logistics_craft_cli.get(words, connect)
+  local item, count, where, is_sure = get_args(words)
+  if not item then
+    print("Usage: logistics get <item> [count] [output chest | here] [--yes]")
+    print("       in stock: delivered now; the rest: made after you say yes")
+    return
+  end
+  local connection = connect()
+  if not connection then
+    return
+  end
+  local request = { item = item, count = count, output = where }
+  if where == "here" then
+    local pos, pos_error = import("net").position()
+    if not pos then
+      return fail(pos_error)
+    end
+    request.output, request.near = nil, pos
+  end
+  local result, request_error = connection.call("request", request)
+  local moved = result and result.moved or 0
+  if moved > 0 then
+    ui.print(import("logistics_tool").describe_request(result, count))
+    if result.pos then
+      ui.print("At " .. result.pos.x .. " " .. result.pos.y .. " " .. result.pos.z .. ".", "dim")
+    end
+  end
+  if moved >= count then
+    return
+  end
+  -- Made items go where the stock went (the depot it picked), else the chest named.
+  local missing = count - moved
+  local output = result and result.output or (where ~= "here" and where or nil)
+  local answer, preview_error = connection.call("order", { item = item, count = missing,
+    output = output, preview = true })
+  if not answer then
+    if moved == 0 then
+      return fail(request_error or preview_error)
+    end
+    ui.print(string.format("The other %d: %s", missing, tostring(preview_error)), "warn")
+    return
+  end
+  if moved > 0 then
+    ui.print(string.format("%d more to make.", missing))
+  end
+  show_preview(answer.preview)
+  if not answer.preview.ok then
+    return fail("They cannot be made: nothing on the network makes what is missing.")
+  end
+  if not output then
+    ui.print("No output chest to deliver to: they go into storage.", "dim")
+  end
+  if not is_sure then
+    write("Make them? (y/n) ")
+    if not (read() or ""):lower():find("^y") then
+      ui.print("Not made.", "dim")
+      return
+    end
+  end
+  local placed, order_error = connection.call("order", { item = item, count = missing,
+    output = output })
+  if not placed then
+    return fail(order_error)
+  end
+  ui.print(describe_placed(placed, item, missing), "ok")
+  ui.print("Follow it: logistics orders", "dim")
+end
+
 --- Run `logistics order ...` / `logistics orders`.
 -- @tparam {string...} words The command's words (words[1] is "order" or "orders").
 -- @tparam function connect function() -> connection | nil (prints its own error)
@@ -409,7 +493,7 @@ function logistics_craft_cli.orders(words, connect)
   local is_sure = false
   local rest = {}
   for index = 3, #words do
-    if words[index] == "--yes" then
+    if words[index] == "--yes" or words[index] == "-y" then
       is_sure = true
     else
       rest[#rest + 1] = words[index]
@@ -560,7 +644,7 @@ local function teach(crafter, item)
     return fail(finish_error)
   end
   show_recipe(recipe)
-  ui.print("Saved. Add scrap items or retries with 'logistics craft set'.", "ok")
+  ui.print("Saved. Add scrap items or retries with 'logistics recipe <item> edit'.", "ok")
 end
 
 local function parse_step(words)
@@ -612,7 +696,7 @@ end
 local function change_steps(crafter, words)
   local recipe = crafter.recipe(words[3] or "")
   if not recipe then
-    return fail("No recipe for " .. tostring(words[3]) .. " (logistics craft new <item>).")
+    return fail("No recipe for " .. tostring(words[3]) .. " (logistics recipe <item> new).")
   end
   recipe = copy(recipe)
   if words[4] == "add" then
@@ -621,7 +705,8 @@ local function change_steps(crafter, words)
       return fail(err)
     end
     recipe.steps[#recipe.steps + 1] = step
-  elseif words[4] == "del" and tonumber(words[5]) and recipe.steps[tonumber(words[5])] then
+  elseif (words[4] == "del" or words[4] == "remove") and tonumber(words[5])
+    and recipe.steps[tonumber(words[5])] then
     table.remove(recipe.steps, tonumber(words[5]))
   else
     return usage()
@@ -705,7 +790,7 @@ local function set_group(crafter, words)
     return fail(err)
   end
   ui.print("Group @" .. name .. " has " .. #stations .. " station(s).", "ok")
-  ui.print("Use it in a recipe: logistics craft set <item> machine <block> @" .. name, "dim")
+  ui.print("Use it in a recipe: logistics recipe <item> machine <block> @" .. name, "dim")
 end
 
 -- What the storage modem sees, as rows for logistics_scan.propose.
@@ -743,7 +828,7 @@ local function scan_machines(crafter, words)
     return
   end
   local chosen = {}
-  if words[3] == "--yes" then
+  if words[3] == "--yes" or words[3] == "-y" then
     for index in ipairs(proposals) do
       chosen[index] = true
     end
@@ -771,7 +856,7 @@ local function scan_machines(crafter, words)
       end
     end
   end
-  ui.print("Recipes for these: teach one (logistics craft teach <item>) or use the "
+  ui.print("Recipes for these: teach one (logistics recipe <item> teach) or use the "
     .. "library.", "dim")
 end
 
@@ -812,7 +897,7 @@ local function run_local(words)
     if not saved then
       return fail(new_error)
     end
-    ui.print("Empty recipe made; add steps with 'logistics craft step'.", "ok")
+    ui.print("Empty recipe made; add steps with 'logistics recipe <item> edit'.", "ok")
   elseif action == "step" then
     change_steps(crafter, words)
   elseif action == "set" then
@@ -1004,7 +1089,7 @@ function logistics_craft_cli.cells(words)
     return scan_cells(crafter)
   elseif action == "teach" then
     return teach_cell(crafter, name)
-  elseif action == "del" and name then
+  elseif (action == "remove" or action == "del") and name then
     local ok, del_error = crafter.set_cell(name, nil)
     if not ok then
       return fail(del_error)
@@ -1063,13 +1148,162 @@ end
 --- Run `logistics craft ...`.
 -- @tparam {string...} words The command's words (words[1] == "craft").
 -- @tparam function connect function() -> connection | nil (prints its own error)
+------------------------------------------------------------------------------
+-- The short words: machines, recipes, recipe <item> ...
+------------------------------------------------------------------------------
+
+local function recipe_usage()
+  print("Usage: logistics recipes")
+  print("       logistics recipe <item> [show] | teach | new | edit | remove")
+  print("       logistics recipe <item> add supply <ingredient> <count> <machine> [slot]")
+  print("       logistics recipe <item> add wait <result> <count> <block> [timeout]")
+  print("       logistics recipe <item> add retrieve <block> | remove <step n>")
+  print("       logistics recipe <item> retries|makes <n> | scrap <item...>")
+  print("       logistics recipe <item> machine <block> <@group[:n]>")
+end
+
+local SETTING_WORDS = { retries = true, makes = true, scrap = true, machine = true }
+
+-- One change to a recipe in the words of the old step/set commands.
+local function change_recipe(crafter, item, change)
+  local first = change[1]
+  if first == "add" or ((first == "remove" or first == "del") and tonumber(change[2])) then
+    return change_steps(crafter, { "craft", "step", item, table.unpack(change) })
+  end
+  if SETTING_WORDS[first] then
+    return change_setting(crafter, { "craft", "set", item, table.unpack(change) })
+  end
+  return recipe_usage()
+end
+
+-- A line editor: the recipe, then one change per line until an empty line.
+local function edit_recipe(crafter, item)
+  if not crafter.recipe(item) then
+    return fail("No recipe for " .. item .. ": 'logistics recipe " .. item .. " new' or teach.")
+  end
+  show_recipe(crafter.recipe(item))
+  ui.print("Change it one line at a time; an empty line ends.", "dim")
+  ui.print("  add supply|wait|retrieve ...   remove <step n>   retries|makes <n>", "dim")
+  ui.print("  scrap <item...>   machine <block> <@group[:n]>", "dim")
+  while true do
+    write("> ")
+    local line = read()
+    if not line or line:match("^%s*$") then
+      return
+    end
+    local change = {}
+    for word in line:gmatch("%S+") do
+      change[#change + 1] = word
+    end
+    change_recipe(crafter, item, change)
+  end
+end
+
+--- logistics recipes | recipe <item> [show | teach | new | edit | remove | <change>]: the
+-- recipes of this crafting node.
+-- @tparam table words
+function logistics_craft_cli.recipe(words)
+  local crafter, err = crafter_here()
+  if not crafter then
+    return fail(err)
+  end
+  if words[1] == "recipes" then
+    return list_recipes(crafter)
+  end
+  local item, action = words[2], words[3] or "show"
+  if not item or item == "help" then
+    return recipe_usage()
+  end
+  if action == "show" then
+    local recipe = crafter.recipe(item)
+    if not recipe then
+      return fail("No recipe for " .. item .. ": teach it ('logistics recipe " .. item
+        .. " teach') or write it ('... new', then '... edit').")
+    end
+    return show_recipe(recipe)
+  elseif action == "teach" then
+    return teach(crafter, item)
+  elseif action == "new" then
+    return run_local({ "craft", "new", item })
+  elseif action == "edit" then
+    return edit_recipe(crafter, item)
+  elseif (action == "remove" or action == "forget" or action == "del") and not words[4] then
+    return run_local({ "craft", "forget", item })
+  end
+  return change_recipe(crafter, item, { table.unpack(words, 3) })
+end
+
+local function machines_usage()
+  print("Usage: logistics machines           every node's machines, busy/slots, kinds")
+  print("       logistics machines scan [--yes]  find machines here, group, set them up")
+  print("       logistics machines group <name> <block[,block...]>...")
+  print("       logistics machines remove <group>")
+end
+
+--- logistics machines [scan | group ... | remove <group>]: the network's machines (the
+-- capability map), and on a crafting node its groups and unused machine blocks.
+-- @tparam table words
+-- @tparam function connect
+function logistics_craft_cli.machines(words, connect)
+  local action = words[2]
+  if action == "help" then
+    return machines_usage()
+  end
+  if action == nil then
+    logistics_craft_cli.capabilities(connect)
+    local crafter = crafter_here()
+    if crafter then
+      show_groups(crafter)
+      scan_cells(crafter)
+    end
+    return
+  end
+  local crafter, err = crafter_here()
+  if not crafter then
+    return fail(err)
+  end
+  if action == "scan" then
+    return scan_machines(crafter, { "craft", "scan", words[3] })
+  elseif action == "group" then
+    return set_group(crafter, words)
+  elseif (action == "remove" or action == "del") and words[3] then
+    local ok, del_error = crafter.set_group(words[3], nil)
+    if not ok then
+      return fail(del_error)
+    end
+    return ui.print("Group @" .. words[3] .. " removed.", "ok")
+  end
+  machines_usage()
+end
+
+-- The old craft words and their new spelling (still taken for one release).
+local NEW_SPELLING = {
+  teach = "recipe <item> teach",
+  recipes = "recipes",
+  show = "recipe <item>",
+  new = "recipe <item> new",
+  step = "recipe <item> add ... | remove <n> (or: recipe <item> edit)",
+  set = "recipe <item> retries|makes|scrap|machine ...",
+  forget = "recipe <item> remove",
+  group = "machines group <name> <blocks>",
+  groups = "machines",
+  ["group-del"] = "machines remove <group>",
+  scan = "machines scan",
+}
+
 function logistics_craft_cli.run(words, connect)
   local action = words[2]
   if action == "help" then
     return usage()
   end
+  if NEW_SPELLING[action] then
+    ui.print("Now: logistics " .. NEW_SPELLING[action], "dim")
+  end
   if LOCAL_COMMANDS[action] then
     return run_local(words)
+  end
+  if action ~= nil then
+    ui.print("Tip: 'logistics get <item>' takes from stock and makes only the rest.", "dim")
   end
   local connection = connect()
   if not connection then

@@ -121,7 +121,7 @@ function logistics_hub_routing.attach(hub, internal)
       return fallback
     end
     return nil, "no depot has any: give an output chest next to the items a position "
-      .. "(logistics storage pos)"
+      .. "(logistics chest <output> pos here)"
   end
 
   -- The counts drop at once, so the Catalog and a second request do not see items that

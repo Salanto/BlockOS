@@ -1,4 +1,4 @@
---- The machine scan (`logistics craft scan`): what the node's storage modem sees, as a
+--- The machine scan (`logistics machines scan`): what the node's storage modem sees, as a
 -- first setup. Blocks that are inventories but no containers (furnaces, basins, mod
 -- machines) are left alone by default; the scan groups the same machines into station
 -- groups ("@furnaces": five furnaces, five stations) and, once ticked, gives them the

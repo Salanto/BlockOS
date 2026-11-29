@@ -1,6 +1,6 @@
 --- Copies of the controller's crafting books on BAK- floppies, and back.
 --
--- Opt-in (`logistics backup on`, the setting blockos.logistics.backup): the controller
+-- Opt-in (`logistics set backup on`, the setting blockos.logistics.backup): the controller
 -- claims blank floppies as BAK-1, BAK-2, ... (only blank ones: diskstore.claim) and every
 -- few minutes writes the orders, the recipe library and its config onto each. A
 -- controller that starts without its books (a new computer, a wiped disk) takes the

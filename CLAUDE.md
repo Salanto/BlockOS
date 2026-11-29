@@ -181,6 +181,8 @@ network from any computer and never depend on it (installing tools must not star
 `mail-tools`), msg, turtle (`turtle-remote`, `turtle-tools`), pkg-server, alerts
 (`alerts-protocol`, `alerts-hub`, `alerts-tools`).
 
+Logistics commands use short words: `get` (stock first, the rest ordered after a preview), `chests`/`chest <chest> ...`, `machines [scan]`, `recipes`/`recipe <item> ...`, `set sound|backup|name|react`; old spellings are mapped (`RENAMED` in bin/logistics.lua, `NEW_SPELLING` in logistics_craft_cli) for one release. `remove` is the word for dropping things, `--yes`/`-y` and `--server name`/`--server=name` are taken everywhere.
+
 Shared kernel/lib helpers worth knowing before writing another copy: `events` (per-coroutine
 event buffering), `fsx.transaction` (several files, also on several disks, changed all or not at
 all: moves between disks go through it), `lock`, `diskstore` (data on disk drives, spilling to the next one;

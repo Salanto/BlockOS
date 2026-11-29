@@ -56,34 +56,25 @@ local logistics_client = import("logistics_client")
 local logistics_tool = import("logistics_tool")
 
 -- Shared with the full-screen tool (lib/logistics_tool.lua).
-local DEFAULT_REQUEST = logistics_tool.DEFAULT_REQUEST
 local describe_alert = logistics_tool.describe_alert
 local alert_role = logistics_tool.alert_role
 local load_alert_history = logistics_tool.load_alert_history
 local describe_fill = logistics_tool.describe_fill
-local describe_request = logistics_tool.describe_request
 
 local function print_usage()
-  print("Usage: logistics [--server <name>]")
+  print("Usage: logistics [--server <name>]   the full-screen tool")
   print("       logistics status | alerts | nodes | depots | map")
-  print("       logistics storage [list] | role <chest> <role> | label <chest> <label>")
-  print("       logistics storage pos <chest> <x y z> | here | clear")
-  print("       logistics storage filter <chest> <item...> | clear")
-  print("       logistics storage hold <chest> on | off")
-  print("       logistics request <item> [count] [output chest | here]")
-  print("       logistics board <peripheral> [wall|list|craftnet|master|auto] | off")
-  print("       logistics sound note|sound|file <value> [volume] | test")
-  print("       logistics react add <item> <target> <side> | remove <item> | list")
-  print("       logistics levels import <node>")
+  print("       logistics get <item> [count] [output | here] [--yes]")
+  print("                 (from stock; what is missing is made after you say yes)")
+  print("       logistics orders | order show|cancel|resume <id> | order <item> [n]")
+  print("       logistics chests | chest <chest> [role|label|pos|filter|hold ...]")
+  print("       logistics machines [scan]   machines, busy/slots; scan sets them up")
+  print("       logistics recipes | recipe <item> [teach|edit|remove|...]")
+  print("       logistics cell ... | library ...   (cells and the shared recipes)")
+  print("       logistics board <monitor> [wall|list|craftnet|master|auto] | off")
   print("       logistics node forget|private <node> | side <side> | alone")
-  print("       logistics craft [<item> [count]] | craft help")
-  print("       logistics orders | order <item> [count] [output] [--yes]")
-  print("       logistics order show|cancel|resume <id>")
-  print("       logistics capabilities (or pools): crafting machines per node")
-  print("       logistics cell list | scan | add | producer | teach | makes | del")
-  print("       logistics library [list] | add <item> from <cell> | del | prefer")
-  print("       logistics backup on | off   (crafting books onto BAK- floppies)")
-  print("       logistics rename <name> | rename --clear")
+  print("       logistics set sound|backup|name|react ...   (settings)")
+  print("       logistics levels import <node>")
 end
 
 local function parse_args()
@@ -94,6 +85,8 @@ local function parse_args()
     if flag == "--server" then
       options[flag:sub(3)] = args[i + 1]
       i = i + 1
+    elseif flag:match("^%-%-server=") then
+      options.server = flag:sub(10)
     else
       options.words[#options.words + 1] = flag
     end
@@ -327,6 +320,26 @@ local function show_storages(connection)
   }, rows, function(row) return row.role == "ignore" and "faint" or "text" end)
 end
 
+-- Everything about one chest: where it is, its role and rules, how full it is.
+local function show_chest(connection, query)
+  local rows, err = connection.call("storages")
+  if not rows then
+    return fail(err)
+  end
+  local row, find_error = logistics.find_block(rows, query)
+  if not row then
+    return fail(find_error)
+  end
+  ui.title("Chest " .. tostring(row.label))
+  ui.field("Name", row.node .. "/" .. row.handle, nil, 8)
+  ui.field("Role", describe_role(row), nil, 8)
+  ui.field("Fill", describe_storage_fill(row), nil, 8)
+  if row.pos then
+    ui.field("Depot", string.format("%d %d %d", row.pos.x, row.pos.y, row.pos.z), nil, 8)
+  end
+  ui.print("Change it: logistics chest " .. query .. " role|label|pos|filter|hold ...", "dim")
+end
+
 -- This computer's position by GPS (pocket computers and turtles next to a chest).
 local function here()
   return import("net").position()
@@ -384,30 +397,6 @@ local function change_storage(connection, words)
   ui.print("Changed " .. result.storage .. " on " .. tostring(result.node) .. ".", "ok")
 end
 
--- The output may be "here": the nearest depot to this computer.
-local function request_items(connection, item, count_text, output)
-  if not item then
-    return print_usage()
-  end
-  local count = tonumber(count_text) or DEFAULT_REQUEST
-  local call_args = { item = item, count = count, output = output }
-  if output == "here" then
-    local pos, err = here()
-    if not pos then
-      return fail(err)
-    end
-    call_args.output, call_args.near = nil, pos
-  end
-  local result, err = connection.call("request", call_args)
-  if not result then
-    return fail(err)
-  end
-  ui.print(describe_request(result, count))
-  if result.pos then
-    ui.print("At " .. result.pos.x .. " " .. result.pos.y .. " " .. result.pos.z .. ".", "dim")
-  end
-end
-
 local function show_depots(connection)
   local pos = here()
   local depots, err = connection.call("depots", { near = pos })
@@ -426,7 +415,7 @@ local function show_depots(connection)
     end },
   }, depots)
   if #depots == 0 then
-    ui.print("No depots yet: 'logistics storage pos <output chest> here'.", "dim")
+    ui.print("No depots yet: 'logistics chest <output chest> pos here'.", "dim")
   end
 end
 
@@ -586,10 +575,9 @@ local REMOTE_COMMANDS = {
   alerts = true,
   nodes = true,
   depots = true,
-  sound = true,
-  react = true,
-  storage = true,
-  request = true,
+  set = true,
+  chests = true,
+  chest = true,
   map = true,
   levels = true,
   node = true,
@@ -598,16 +586,38 @@ local REMOTE_COMMANDS = {
 local options = parse_args()
 local command = options.words[1]
 
-if command == "rename" then
-  if options.words[2] then
-    rename(options.words[2])
+-- Old words, still taken for one release: each says its new spelling and is rewritten.
+local RENAMED = {
+  storage = "chests / chest <chest> ...",
+  capabilities = "machines",
+  pools = "machines",
+  rename = "set name",
+  backup = "set backup",
+  sound = "set sound",
+  react = "set react",
+}
+if RENAMED[command] then
+  ui.print("'logistics " .. command .. "' is now 'logistics " .. RENAMED[command] .. "'.", "dim")
+  if command == "storage" then
+    local action, chest = options.words[2], options.words[3]
+    if action == nil or action == "list" then
+      options.words = { "chests" }
+    else
+      options.words = { "chest", chest, action, table.unpack(options.words, 4) }
+    end
+  elseif command == "capabilities" or command == "pools" then
+    options.words = { "machines" }
   else
-    print_usage()
+    local new_word = command == "rename" and "name" or command
+    options.words = { "set", new_word, table.unpack(options.words, 2) }
   end
-elseif command == "backup" then
-  local value = options.words[2]
+  command = options.words[1]
+end
+
+-- Settings: logistics set sound|backup|name|react ...
+local function set_backup(value)
   if value ~= "on" and value ~= "off" then
-    print("Usage: logistics backup on | off   (on the controller)")
+    print("Usage: logistics set backup on | off   (on the controller)")
   elseif not (blockos.user and blockos.user.is_admin) then
     fail("Only administrators can change this.")
   else
@@ -615,6 +625,25 @@ elseif command == "backup" then
     ui.print(value == "on" and "Crafting books are copied to BAK- floppies every few minutes;"
       .. " blank floppies in drives here are claimed." or "No more BAK- copies.", "ok")
   end
+end
+
+if command == "set" and options.words[2] == "name" then
+  if options.words[3] then
+    rename(options.words[3])
+  else
+    print("Usage: logistics set name <name> | --clear   (on the controller)")
+  end
+elseif command == "set" and options.words[2] == "backup" then
+  set_backup(options.words[3])
+elseif command == "set" and options.words[2] ~= "sound" and options.words[2] ~= "react" then
+  print("Usage: logistics set sound note|sound|file <value> [volume] | test")
+  print("       logistics set react add <item> <target> <side> | remove <item> | list")
+  print("       logistics set backup on | off")
+  print("       logistics set name <name> | --clear")
+elseif command == "machines" then
+  import("logistics_craft_cli").machines(options.words, function() return connect(options) end)
+elseif command == "recipe" or command == "recipes" then
+  import("logistics_craft_cli").recipe(options.words)
 elseif command == "board" then
   if options.words[2] then
     set_board(options.words[2], options.words[3])
@@ -633,6 +662,13 @@ elseif command == "node" and options.words[2] == "alone" then
     node.go_alone()
     ui.print("This node runs alone now ('logistics' works here again).", "ok")
   end
+elseif command == "get" then
+  import("logistics_craft_cli").get(options.words, function() return connect(options) end)
+elseif command == "request" then
+  -- Old name: still works for one release, says the new one.
+  ui.print("'logistics request' is now 'logistics get' (it also offers to make the rest).",
+    "dim")
+  import("logistics_craft_cli").get(options.words, function() return connect(options) end)
 elseif command == "craft" then
   import("logistics_craft_cli").run(options.words, function() return connect(options) end)
 elseif command == "order" or command == "orders" then
@@ -641,8 +677,6 @@ elseif command == "library" then
   import("logistics_craft_cli").library(options.words, function() return connect(options) end)
 elseif command == "cell" then
   import("logistics_craft_cli").cells(options.words)
-elseif command == "capabilities" or command == "pools" then
-  import("logistics_craft_cli").capabilities(function() return connect(options) end)
 elseif command == nil or REMOTE_COMMANDS[command] then
   local connection = connect(options)
   if not connection then
@@ -656,17 +690,20 @@ elseif command == nil or REMOTE_COMMANDS[command] then
     show_nodes(connection)
   elseif command == "depots" then
     show_depots(connection)
-  elseif command == "sound" then
-    set_sound(connection, options.words[2], options.words[3], options.words[4])
+  elseif command == "set" and options.words[2] == "sound" then
+    set_sound(connection, options.words[3], options.words[4], options.words[5])
   elseif command == "map" then
     logistics_tool.show_map(connection)
-  elseif command == "storage" then
-    change_storage(connection, options.words)
-  elseif command == "request" then
-    request_items(connection, options.words[2], options.words[3], options.words[4])
-  elseif command == "react" then
-    change_reactions(connection, options.words[2], options.words[3], options.words[4],
-      options.words[5])
+  elseif command == "chests" then
+    show_storages(connection)
+  elseif command == "chest" and options.words[2] and not options.words[3] then
+    show_chest(connection, options.words[2])
+  elseif command == "chest" and options.words[2] then
+    change_storage(connection, { "storage", options.words[3], options.words[2],
+      table.unpack(options.words, 4) })
+  elseif command == "set" and options.words[2] == "react" then
+    change_reactions(connection, options.words[3], options.words[4], options.words[5],
+      options.words[6])
   elseif command == "levels" and options.words[2] == "import" then
     import_levels(connection, options.words[3])
   elseif command == "node" then
