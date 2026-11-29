@@ -309,9 +309,9 @@ real levels, so a missed alert (an unloaded chunk) never leaves the farm running
 
 **Item variants.** Items with NBT (enchanted books, potions, damaged tools, filled fluid
 cells) are told apart: the Catalog lists each variant ("Enchanted Book (Mending)") when
-there is more than one, under the plain item that counts them all. Watching, requesting
-or teaching a recipe with the plain item means any variant; with a variant's row, exactly
-that one.
+there is more than one, under the plain item that counts them all. Watching or
+requesting the plain item means any variant; a variant's row means exactly that one. A
+taught recipe remembers the exact variant it saw go into the machine.
 
 **Chest roles.** Every chest has a role, set in the **Storage** tab (or
 `logistics storage role <chest> <role>`):
