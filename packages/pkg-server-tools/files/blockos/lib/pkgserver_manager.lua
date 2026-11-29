@@ -122,6 +122,7 @@ local function packages_tab(state)
   end
   return {
     title = "Packages",
+    searchable = true,
     load = function()
       local overview, err = state.load()
       return overview and overview.packages, err
@@ -229,6 +230,7 @@ local function disks_tab(state)
   local call = state.call
   return {
     title = "Disks",
+    searchable = true,
     load = function()
       local overview, err = state.load()
       return overview and overview.places, err

@@ -63,6 +63,7 @@ end
 local function apps_tab()
   return {
     title = "Apps",
+    searchable = true,
     load = function()
       -- Everything but this launcher itself.
       local apps = {}
@@ -162,6 +163,7 @@ local function get_apps_tab(state)
   end
   return {
     title = "Get apps",
+    searchable = true,
     load = function()
       local index, err = state.index()
       if not index then

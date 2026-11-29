@@ -21,6 +21,7 @@ end
 local tabs = {
   {
     title = "Users",
+    searchable = true,
     load = "list_users",
     describe = function(user)
       local state = user.is_enabled and "" or " [disabled]"
@@ -30,6 +31,7 @@ local tabs = {
   },
   {
     title = "Groups",
+    searchable = true,
     load = "list_groups",
     describe = function(group)
       local members = group.everyone and "everyone" or table.concat(group.members, ",")
@@ -41,6 +43,7 @@ local tabs = {
   },
   {
     title = "Computers",
+    searchable = true,
     load = "list_computers",
     describe = function(host)
       local seen = domain.describe_seen(host)
@@ -53,6 +56,7 @@ local tabs = {
   },
   {
     title = "Roles",
+    searchable = true,
     load = "list_computer_roles",
     describe = function(role)
       local used = #role.computers > 0 and (" (" .. #role.computers .. " pc)") or ""
@@ -65,6 +69,7 @@ local tabs = {
   },
   {
     title = "DNS",
+    searchable = true,
     load = "list_services",
     describe = function(service)
       return string.format("%-14s -> %s", service.type, service.host)

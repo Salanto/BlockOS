@@ -494,7 +494,7 @@ something (`del` and `forget` still work).
 **Searching.** In the full-screen `logistics` tool, `/` opens a search bar on the Catalog,
 Overview, Storage, Nodes and Crafting tabs: type part of a name or item id and the list
 filters as you type (every word must match), Enter keeps the filter so the tab's keys work
-on what is left, Backspace clears it. In the Catalog, `g` works like `logistics get`: what
+on what is left, Backspace clears it. The same `/` search works in `dsa` (users, groups, computers, roles, DNS), the `pkgserver` manager and the apps launcher. In the Catalog, `g` works like `logistics get`: what
 is in stock comes now, the rest is made after a yes.
 
 **Taking a node off the network.** On the node: `pkg remove logistics-node` (and
