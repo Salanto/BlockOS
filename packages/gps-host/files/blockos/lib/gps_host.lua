@@ -26,34 +26,47 @@ import("config").define(gps_host.SETTING, {
 --- Seconds between self-checks (the first comes after a random part of this, so hosts
 -- started together do not all check at once).
 gps_host.CHECK_SECONDS = 600
---- How far (blocks) the other hosts may place this one from its setting before it warns.
-gps_host.CHECK_TOLERANCE = 1.5
+--- How far (blocks) a measured distance may differ from the one the settings give.
+gps_host.CHECK_TOLERANCE = 0.5
 
---- Compare this host's setting with where the other hosts place it.
--- @tparam table set { x, y, z } from the setting
--- @tparam[opt] table located { x, y, z } from gps.locate (nil: too few other hosts)
--- @treturn string state: "ok", "unchecked" or "off"
--- @treturn[opt] number how far off (blocks), when it could check
-function gps_host.check(set, located)
-  if not located then
-    return "unchecked"
+--- Check this host's setting against the other hosts' answers. Every answer says where
+-- that host is set and comes with the distance the modem measured; with both settings
+-- right, the measured distance is the distance between the two settings. No locating
+-- (that needs four other hosts), so it works with one other host already, and it names the
+-- host that is wrong.
+-- @tparam table set { x, y, z } this host's setting
+-- @tparam table answers { { x, y, z, distance } } heard for one request
+-- @treturn string "ok", "off" or "unchecked" (nobody answered)
+-- @treturn table rows (gps_host.compare), worst first
+function gps_host.check(set, answers)
+  if #answers == 0 then
+    return "unchecked", {}
   end
-  local dx, dy, dz = located.x - set.x, located.y - set.y, located.z - set.z
-  local gap = math.sqrt(dx * dx + dy * dy + dz * dz)
-  return gap <= gps_host.CHECK_TOLERANCE and "ok" or "off", gap
+  local rows = gps_host.compare(set, answers)
+  return rows[1].gap > gps_host.CHECK_TOLERANCE and "off" or "ok", rows
 end
 
---- The notice for a host the others place elsewhere.
+--- The notice for a check that found differences.
 -- @tparam table set
--- @tparam table located
--- @tparam number gap
+-- @tparam table rows From gps_host.check, worst first.
 -- @treturn string
-function gps_host.off_text(set, located, gap)
-  return string.format("GPS check: set to %s, but the other hosts place this computer at"
-    .. " %d %d %d (%.1f blocks off). One wrong host throws off the others too: 'gps-host"
-    .. " check' shows which host's answer is off.", gps_host.format(set),
-    math.floor(located.x + 0.5),
-    math.floor(located.y + 0.5), math.floor(located.z + 0.5), gap)
+function gps_host.off_text(set, rows)
+  local off = 0
+  for _, row in ipairs(rows) do
+    if row.gap > gps_host.CHECK_TOLERANCE then
+      off = off + 1
+    end
+  end
+  if off == #rows and #rows > 1 then
+    return string.format("GPS check: every other host measures a different distance to this"
+      .. " one than its setting %s gives. This host's setting is probably wrong (or it moved).",
+      gps_host.format(set))
+  end
+  local worst = rows[1]
+  return string.format("GPS check: %d of %d other host(s) disagree with this one; worst: the"
+    .. " host set to %s %s %s (measured %.1f blocks, the settings give %.1f). Fix that host's"
+    .. " setting; 'gps-host check' lists them all.", off, #rows, worst.x, worst.y, worst.z,
+    worst.measured, worst.expected)
 end
 
 --- Every answer to one GPS request, against this host's setting: for each host that

@@ -524,10 +524,11 @@ gps-host`, which ends by showing the command below) and give it that computer's 
 like any other computer; until it has a position and a wireless modem it shows a notice.
 `gps-host` alone shows its position and how many requests it answered; `gps locate` on any
 computer tests the cluster. Keep the hosts in a loaded chunk.
-Every host checks itself every 10 minutes: it locates itself with the other hosts and warns
-(a notice, and an alert in a domain) when they place it somewhere else than its setting, so a
-moved host or a typo is caught before it makes every reading wrong. It needs three other
-hosts in range to check. When hosts disagree, `gps-host check` on one of them lists every
+Every host checks itself every 10 minutes: it sends one GPS request itself, and for every
+other host that answers, the distance its modem measured must match the distance between the
+two settings. When one does not, it warns (a notice, and an alert in a domain) and names the
+host that is off, so a moved host or a typo is caught before it makes every reading wrong.
+One other host in range is enough to check. When hosts disagree, `gps-host check` on one of them lists every
 answer it hears: where each host says it is, the distance the modem measured and the
 distance it should be; a single row off points at that host, every row off at this one.
 

@@ -7,7 +7,7 @@
 --   gps-host check            ask once and list every answer: which host is off
 --
 -- Every host checks itself every 10 minutes against the others and warns (a notice, an
--- alert in a domain) when they place it somewhere else than its setting.
+-- alert in a domain) when a measured distance does not fit the settings.
 --
 -- Four hosts, not all at the same height, give every computer with a wireless or ender
 -- modem its position (`gps locate`).
@@ -49,11 +49,11 @@ local function show_status()
   end
   -- The self-check: where the other hosts place this computer.
   if state.check == "ok" then
-    ui.field("Check", "the other hosts agree", nil, 9)
+    ui.field("Check", "the " .. #state.rows .. " other host(s) agree", nil, 9)
   elseif state.check == "off" then
-    ui.print(gps_host.off_text(pos, state.located, state.gap), "warn")
+    ui.print(gps_host.off_text(pos, state.rows), "warn")
   elseif state.check == "unchecked" then
-    ui.field("Check", "not possible yet (needs 3 other hosts in range)", nil, 9)
+    ui.field("Check", "no other host answered (out of range, or not running?)", nil, 9)
   elseif pos and not state.problem then
     ui.field("Check", "the first one runs within a minute of starting", nil, 9)
   end

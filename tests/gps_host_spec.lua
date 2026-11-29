@@ -47,19 +47,32 @@ return function(t)
     t.ok(not gps_host.answer(other, "top", pos, transmit), "another channel")
     t.eq(#sent, 1)
   end)
-  t.it("the self-check: agrees, too few hosts, or placed elsewhere", function()
-    local gps_host = t.fresh_import()("gps_host")
-    local set = { x = 100, y = 64, z = -20 }
-    t.eq(gps_host.check(set, { x = 100.4, y = 64, z = -20.3 }), "ok", "within a block")
-    t.eq(gps_host.check(set, nil), "unchecked", "fewer than three other hosts")
-    local result, gap = gps_host.check(set, { x = 103, y = 64, z = -16 })
-    t.eq(result, "off")
-    t.eq(gap, 5)
-    local text = gps_host.off_text(set, { x = 103, y = 64, z = -16 }, gap)
-    t.ok(text:find("set to 100 64 -20", 1, true), text)
-    t.ok(text:find("at 103 64 -16", 1, true), text)
-    t.ok(text:find("5.0 blocks off", 1, true), text)
-  end)
+  t.it("the self-check: every answer's distance against the settings, one host is enough",
+    function()
+      local gps_host = t.fresh_import()("gps_host")
+      local set = { x = -91, y = 65, z = 59 }
+      -- The four hosts of the cluster, gps01 with its height mistyped (57, not 67).
+      local right = { { x = -94, y = 65, z = 59, distance = 3 },
+        { x = -94, y = 65, z = 62, distance = math.sqrt(18) } }
+      local result, rows = gps_host.check(set, right)
+      t.eq(result, "ok", "measured distances fit the settings")
+      t.eq(#rows, 2)
+      t.eq((gps_host.check(set, { right[1] })), "ok", "one other host is enough")
+      t.eq((gps_host.check(set, {})), "unchecked", "nobody answered")
+      -- gps01 says -91 57 62 but really stands at -91 67 62: measured sqrt(4 + 9).
+      local typo = { x = -91, y = 57, z = 62, distance = math.sqrt(13) }
+      local with_typo = { right[1], right[2], typo }
+      result, rows = gps_host.check(set, with_typo)
+      t.eq(result, "off")
+      local text = gps_host.off_text(set, rows)
+      t.ok(text:find("1 of 3", 1, true), text)
+      t.ok(text:find("set to -91 57 62", 1, true), "names the wrong host: " .. text)
+      local all_off = { { x = 0, y = 65, z = 59, distance = 50 }, { x = 5, y = 65, z = 59,
+        distance = 60 } }
+      result, rows = gps_host.check(set, all_off)
+      t.ok(gps_host.off_text(set, rows):find("This host's setting is probably wrong", 1, true))
+    end)
+
   t.it("check: every answer against the distance it should have, worst first", function()
     local gps_host = t.fresh_import()("gps_host")
     local set = { x = 0, y = 64, z = 0 }
