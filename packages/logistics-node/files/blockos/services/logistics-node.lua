@@ -104,17 +104,10 @@ local function run(ctx)
   end
   local node = logistics_node.new({ config = config, save = save, sources = sources, log = log })
   -- A crafting-only node sends results home through the controller.
+  node.hub_link = import("logistics_hub_link").new(node)
   node.deposit = function(items)
-    local name = import("net").self_name()
-    local controller = import("services").get("logistics.controller")
-    if controller and controller.deposit then
-      return controller.deposit(name, items)
-    end
-    if not node.controller_id then
-      return nil, "no controller to send results home to"
-    end
-    return import("rpc").call(node.controller_id, logistics_client.PROTOCOL, "deposit",
-      { node = name, items = items }, { retries = 1, timeout = 30 })
+    return node.hub_link.call("deposit", { node = import("net").self_name(), items = items },
+      { retries = 1, timeout = 30 })
   end
   -- Programs and logistics-crafting find this node here (withdrawn when it stops).
   ctx.provide("logistics.node", node)

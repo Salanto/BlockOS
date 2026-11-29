@@ -733,4 +733,37 @@ return function(t)
     t.ok(not bad, "a malformed crafting part is refused before it goes out")
     t.ok(err:find("crafting"), err)
   end)
+  t.it("the hub link: the controller here, elsewhere, or the node's own hub", function()
+    local import = t.fresh_import()
+    local link_module = import("logistics_hub_link")
+    local found, sent = {}, {}
+    link_module.env.service = function(name)
+      return found[name]
+    end
+    link_module.env.rpc_call = function(id, op, args)
+      sent[#sent + 1] = { id = id, op = op, args = args }
+      return { remote = true }
+    end
+    local node = {}
+    local link = link_module.new(node)
+    local _, err = link.call("supply", { node = "n", item = "x", count = 1, target = "m" })
+    t.eq(err, "no controller to ask")
+    found["logistics.hub"] = { hub = { claim = function() return { alone = true } end } }
+    t.ok(link.call("claim", { node = "n", ask = "1", free = {} }).alone,
+      "alone: claims go to the node's own hub")
+    t.eq(select(2, link.call("deposit", { node = "n", items = {} })), "no controller to ask",
+      "but nothing is sent home through it")
+    node.controller_id = 7
+    t.ok(link.call("deposit", { node = "n", items = {} }).remote)
+    t.eq(sent[1].id, 7)
+    t.eq(sent[1].op, "deposit")
+    found["logistics.controller"] = { supply = function(name, item, count, target, visible, tag)
+      return { direct = true, name = name, tag = tag, visible = visible }
+    end }
+    local direct = link.call("supply", { node = "n", item = "x", count = 1, target = "m",
+      tag = "4.1" })
+    t.ok(direct.direct, "the controller on this computer is called directly")
+    t.eq(direct.tag, "4.1")
+    t.eq(#sent, 1)
+  end)
 end

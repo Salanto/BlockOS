@@ -15,8 +15,6 @@ local CELLS_FILE = "etc/blockos/logistics-cells"
 
 local function run(ctx)
   local logistics = import("logistics")
-  local rpc = import("rpc")
-  local logistics_client = import("logistics_client")
   local logistics_crafter = import("logistics_crafter")
   local path = import("paths").top(RECIPES_FILE)
   local groups_path = import("paths").top(GROUPS_FILE)
@@ -47,12 +45,13 @@ local function run(ctx)
 
   -- An ingredient this node lacks: the controller carries it from another node
   -- straight into the machine (a retry is safe: rpc runs a request once).
+  local link = node.hub_link or import("logistics_hub_link").new(node)
   local function fetch(item, count, machine, tag)
-    if not node.controller_id then
+    if not link.has_controller() then
       return nil, "no controller to bring it from another node"
     end
     local hostname = import("net").self_name()
-    return rpc.call(node.controller_id, logistics_client.PROTOCOL, "supply",
+    return link.call("supply",
       { node = hostname, item = item, count = count, target = machine, tag = tag },
       { retries = 1, timeout = 30 })
   end
@@ -75,14 +74,6 @@ local function run(ctx)
   -- never gets two sets of batches.
   local asks = 0
   local next_ask = 0
-  local function hub_here()
-    local controller = services.get("logistics.controller")
-    if controller then
-      return controller
-    end
-    local lone = services.get("logistics.hub")
-    return lone and lone.hub or nil
-  end
   local library_checked = nil
   local function ask_for_work()
     local free = crafter.free()
@@ -99,14 +90,8 @@ local function run(ctx)
     asks = asks + 1
     local args = { node = import("net").self_name(), ask = os.epoch("utc") .. ":" .. asks,
       free = free }
-    local answer, err
-    local hub = hub_here()
-    if hub and hub.claim then
-      answer = hub.claim(args.node, args.ask, args.free)
-    elseif node.controller_id then
-      answer, err = rpc.call(node.controller_id, logistics_client.PROTOCOL, "claim", args,
-        { retries = 1, timeout = 10 })
-    else
+    local answer, err = link.call("claim", args, { retries = 1, timeout = 10 })
+    if not answer and err == "no controller to ask" then
       return logistics_crafter.CLAIM_SECONDS
     end
     if not answer then
@@ -115,13 +100,7 @@ local function run(ctx)
     end
     -- The hub's library changed (or was never fetched): take it over.
     if answer.library and answer.library ~= crafter.library_version then
-      local library
-      if hub and hub.library_get then
-        library = hub.library_get()
-      elseif node.controller_id then
-        library = rpc.call(node.controller_id, logistics_client.PROTOCOL, "library", {},
-          { retries = 1, timeout = 10 })
-      end
+      local library = link.call("library", {}, { retries = 1, timeout = 10 })
       if type(library) == "table" then
         crafter.set_library(library)
       end
