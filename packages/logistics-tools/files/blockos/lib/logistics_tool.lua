@@ -370,6 +370,15 @@ function logistics_tool.run(connection)
   -- the contents (a label from the main item, a filter ticked from what is inside).
   local ROLE_CHOICES = { "storage", "input", "output", "ignore", "port", "machine", "recycle" }
 
+  -- One change from the card: what it did, or why not (the card shows either).
+  local function card_change(call_args, done)
+    local result, err = connection.call("set_storage", call_args)
+    if result then
+      return done
+    end
+    return "Not changed: " .. tostring(err)
+  end
+
   local function filter_from_contents(row, info)
     local choices, items, mods = {}, {}, {}
     for _, entry in ipairs(info.items or {}) do
@@ -395,13 +404,15 @@ function logistics_tool.run(connection)
     end
     local filter, is_cut = logistics_tool.filter_from(choices, ticked)
     if #filter == 0 then
-      return set_message("Nothing ticked: the filter is unchanged.", "dim")
+      return "Nothing ticked: the filter is unchanged."
     end
-    run("set_storage", { storage = storage_ref(row), filter = filter },
-      is_cut and "Filter set (the first " .. #filter .. " items only)." or "Filter set.")
+    return card_change({ storage = storage_ref(row), filter = filter },
+      string.format("Filter set: only %s may go in%s. Nothing was moved.",
+        table.concat(filter, ", "), is_cut and " (the first " .. #filter .. " only)" or ""))
   end
 
   local function inventory_card(row)
+    local note = nil -- what the last change did, shown on top of the card
     while true do
       local info, err = connection.call("inspect", { storage = storage_ref(row) })
       if not info and tostring(err):find("unknown operation", 1, true) then
@@ -424,8 +435,13 @@ function logistics_tool.run(connection)
       if info.twin_of then
         rules = rules .. ", the other half of " .. info.twin_of .. " (counted there)"
       end
-      local text = string.format("%s on %s: %s%s, %s.\n%s", info.handle, info.node, info.role,
-        rules, describe_fill(info), info.older or logistics_tool.describe_contents(info))
+      if info.hold then
+        rules = rules .. " (keeps only items held for crafting orders)"
+      end
+      local text = string.format("%s%s on %s: %s%s, %s.\n%s", note and (note .. "\n") or "",
+        info.handle, info.node, info.role, rules, describe_fill(info),
+        info.older or logistics_tool.describe_contents(info))
+      note = nil
       local suggestion = logistics_tool.suggest_label(info)
       local labels, actions = {}, {}
       local function action(label, fn)
@@ -434,35 +450,50 @@ function logistics_tool.run(connection)
       end
       if suggestion and suggestion ~= info.label then
         action("Label it \"" .. suggestion .. "\"", function()
-          run("set_storage", { storage = storage_ref(row), label = suggestion }, "Label set.")
+          return card_change({ storage = storage_ref(row), label = suggestion },
+              "Labelled \"" .. suggestion .. "\".")
         end)
       end
       action("Type a label", function() set_label(row) end)
-      action("Role (now " .. info.role .. ")", function()
+      action("Role: what it is for (now " .. info.role .. ")", function()
         local choice = ui.menu({ title = "Role of " .. info.label, items = ROLE_CHOICES })
         set_role(row, ROLE_CHOICES[choice])
+        return "Role set to " .. ROLE_CHOICES[choice] .. "."
       end)
       if info.role == "storage" then
-        action("Filter: choose from what is inside", function()
-          filter_from_contents(row, info)
-        end)
+        action("Only let these items in (choose from what is inside; nothing moves out)",
+          function() return filter_from_contents(row, info) end)
         if type(info.filter) == "table" and #info.filter > 0 then
-          action("Clear the filter", function()
-            run("set_storage", { storage = storage_ref(row), clear_filter = true },
-              "Filter cleared.")
+          action("Remove the filter (anything may go in again)", function()
+            return card_change({ storage = storage_ref(row), clear_filter = true },
+                "Filter removed: anything may go in again.")
           end)
         end
-        action(info.hold and "Hold chest: turn off" or "Hold chest: turn on", function()
-          run("set_storage", { storage = storage_ref(row), hold = not info.hold },
-            info.hold and "No longer a hold chest." or "Now a hold chest.")
-        end)
+        if info.hold then
+          action("Stop being a hold chest", function()
+            return card_change({ storage = storage_ref(row), hold = false },
+                "No longer a hold chest: it is ordinary storage again.")
+          end)
+        else
+          -- A hold chest empties itself of everything not held: ask, and say so plainly.
+          action("Make it a hold chest (crafting orders only; it empties itself)", function()
+            local question = string.format("A hold chest keeps only items held for crafting"
+              .. " orders. The %d item(s) in it now move to your other storage chests. Make"
+              .. " it a hold chest?", info.total or 0)
+            if not ui.confirm(question) then
+              return "Not changed."
+            end
+            return card_change({ storage = storage_ref(row), hold = true },
+                "Now a hold chest: its other items move out over the next rounds.")
+          end)
+        end
       end
-      action("Done", nil)
+      action("Done (back to the list)", nil)
       local choice = ui.menu({ title = "Inventory " .. info.label, text = text, items = labels })
       if not actions[choice] then
         return
       end
-      actions[choice]()
+      note = actions[choice]()
     end
   end
 

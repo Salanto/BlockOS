@@ -401,6 +401,12 @@ local function change_storage(connection, words)
     return fail(err)
   end
   ui.print("Changed " .. result.storage .. " on " .. tostring(result.node) .. ".", "ok")
+  if call_args.hold then
+    ui.print("A hold chest keeps only items held for crafting orders: everything else in it"
+      .. " moves to your other storage chests over the next rounds.", "warn")
+  elseif call_args.filter then
+    ui.print("Only those items may go in from now on; nothing was moved.", "dim")
+  end
 end
 
 local function show_depots(connection)
