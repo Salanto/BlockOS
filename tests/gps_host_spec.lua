@@ -60,4 +60,16 @@ return function(t)
     t.ok(text:find("at 103 64 -16", 1, true), text)
     t.ok(text:find("5.0 blocks off", 1, true), text)
   end)
+  t.it("check: every answer against the distance it should have, worst first", function()
+    local gps_host = t.fresh_import()("gps_host")
+    local set = { x = 0, y = 64, z = 0 }
+    local rows = gps_host.compare(set, {
+      { x = 3, y = 64, z = 4, distance = 5 },       -- right
+      { x = 0, y = 70, z = 0, distance = 9 },       -- says 6 away, the modem measured 9
+    })
+    t.eq(rows[1].y, 70, "the one that is off comes first")
+    t.eq(rows[1].expected, 6)
+    t.eq(rows[1].gap, 3)
+    t.eq(rows[2].gap, 0)
+  end)
 end

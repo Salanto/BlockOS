@@ -55,6 +55,25 @@ function gps_host.off_text(set, located, gap)
     math.floor(located.y + 0.5), math.floor(located.z + 0.5), gap)
 end
 
+--- Every answer to one GPS request, against this host's setting: for each host that
+-- answered, where it says it is, the distance the modem measured, and the distance there
+-- should be from this host's setting. One row off: that host is wrong; every row off: this
+-- one is (or it was moved).
+-- @tparam table set { x, y, z } this host's setting
+-- @tparam table answers { { x, y, z, distance } }
+-- @treturn table rows { x, y, z, measured, expected, gap }, worst first
+function gps_host.compare(set, answers)
+  local rows = {}
+  for _, answer in ipairs(answers) do
+    local dx, dy, dz = answer.x - set.x, answer.y - set.y, answer.z - set.z
+    local expected = math.sqrt(dx * dx + dy * dy + dz * dz)
+    rows[#rows + 1] = { x = answer.x, y = answer.y, z = answer.z, measured = answer.distance,
+      expected = expected, gap = math.abs(answer.distance - expected) }
+  end
+  table.sort(rows, function(a, b) return a.gap > b.gap end)
+  return rows
+end
+
 --- Read a position typed by a person: "x y z" or "x, y, z".
 -- @tparam string text
 -- @treturn[1] table { x, y, z }

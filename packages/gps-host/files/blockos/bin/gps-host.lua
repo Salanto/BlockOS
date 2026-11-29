@@ -4,6 +4,7 @@
 --   gps-host set <x> <y> <z>  this computer's own coordinates (look at it, F3: Targeted Block)
 --   gps-host set auto         take them from the other GPS hosts (for the fifth and later)
 --   gps-host clear            stop hosting
+--   gps-host check            ask once and list every answer: which host is off
 --
 -- Every host checks itself every 10 minutes against the others and warns (a notice, an
 -- alert in a domain) when they place it somewhere else than its setting.
@@ -24,6 +25,7 @@ local function usage()
   print("       gps-host set <x> <y> <z>  this computer's coordinates (F3: Targeted Block)")
   print("       gps-host set auto         from the other GPS hosts")
   print("       gps-host clear            stop hosting")
+  print("       gps-host check            list every host's answer: which one is off")
 end
 
 local function changed()
@@ -93,8 +95,74 @@ local function set_position(words)
   end
 end
 
+-- One GPS request; every answer with the distance it should have from our setting.
+local function check()
+  local pos = gps_host.position()
+  local side = gps_host.find_modem()
+  if not side then
+    return fail("No wireless or ender modem on this computer.")
+  end
+  local opened = not peripheral.call(side, "isOpen", gps_host.CHANNEL)
+  if opened then
+    peripheral.call(side, "open", gps_host.CHANNEL)
+  end
+  peripheral.call(side, "transmit", gps_host.CHANNEL, gps_host.CHANNEL, "PING")
+  local answers = {}
+  local timer = os.startTimer(2)
+  while true do
+    local event, a, b, c, d, e = os.pullEvent()
+    if event == "timer" and a == timer then
+      break
+    end
+    local is_answer = event == "modem_message" and a == side and b == gps_host.CHANNEL
+      and c == gps_host.CHANNEL and type(d) == "table" and #d == 3 and e ~= nil
+    if is_answer and tonumber(d[1]) and tonumber(d[2]) and tonumber(d[3]) then
+      answers[#answers + 1] = { x = tonumber(d[1]), y = tonumber(d[2]), z = tonumber(d[3]),
+        distance = e }
+    end
+  end
+  if opened then
+    peripheral.call(side, "close", gps_host.CHANNEL)
+  end
+  ui.title("GPS answers heard here")
+  if #answers == 0 then
+    return ui.print("No host answered (out of range, or not running?).", "warn")
+  end
+  if not pos then
+    for _, answer in ipairs(answers) do
+      ui.print(string.format("%s says %s %s %s, %.2f blocks away", "a host", answer.x, answer.y,
+        answer.z, answer.distance))
+    end
+    return ui.print("This computer has no position set to compare with.", "dim")
+  end
+  ui.print("This computer is set to " .. gps_host.format(pos) .. ".")
+  local rows = gps_host.compare(pos, answers)
+  for _, row in ipairs(rows) do
+    local is_off = row.gap > 0.1
+    ui.print(string.format("%s%s %s %s: measured %.2f, expected %.2f", is_off and "! " or "  ",
+      row.x, row.y, row.z, row.measured, row.expected), is_off and "warn" or "text")
+  end
+  local off = 0
+  for _, row in ipairs(rows) do
+    if row.gap > 0.1 then
+      off = off + 1
+    end
+  end
+  if off == 0 then
+    ui.print(#rows .. " answer(s), all where they should be.", "ok")
+  elseif off == #rows then
+    ui.print("Every answer is off: this computer's own setting is probably wrong (or it moved).",
+      "warn")
+  else
+    ui.print("The rows marked ! are off: check those hosts (or an extra GPS source there).",
+      "warn")
+  end
+end
+
 local action = args[1]
-if action == nil then
+if action == "check" then
+  check()
+elseif action == nil then
   show_status()
 elseif action == "set" and args[2] then
   set_position(args)
