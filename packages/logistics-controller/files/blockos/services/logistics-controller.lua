@@ -8,6 +8,19 @@
 --
 -- Items cross between nodes through ports on a wired main cable (logistics_ports):
 -- ports are paired automatically when a node gives a chest the "port" role.
+--
+-- What every node last reported is saved (/etc/blockos/logistics-nodes, at most once a
+-- minute) and taken back at start, so a node in an unloaded chunk still counts after a
+-- restart, and the levels wait until the known nodes have reported (hub.is_warming).
+-- Reports are only queued where they arrive and handled in a loop of their own: handling
+-- one can wait (alarm outputs, alerts), and a report arriving meanwhile must not be lost.
+
+-- The nodes as they last reported (hub.snapshot_nodes).
+local NODES_FILE = "etc/blockos/logistics-nodes"
+-- Seconds between saves of the node snapshots (reports arrive every few seconds).
+local SNAPSHOT_SECONDS = 60
+-- Reports waiting to be handled; past this the oldest go (each one is full state).
+local MAX_QUEUED_REPORTS = 256
 
 local function config_path()
   return import("paths").top(import("logistics_client").CONTROLLER_FILE)
@@ -102,6 +115,20 @@ local function run(ctx)
     log = log.warn,
   })
 
+  -- Nodes from before a restart: stale until they report, counted in the levels.
+  local nodes_path = import("paths").top(NODES_FILE)
+  hub.restore_nodes(fsx.read_table(nodes_path), function(id)
+    return remote_proxy(rpc, id, logistics_client.NODE_PROTOCOL)
+  end)
+  local snapshot_due, snapshot_at = false, os.clock()
+  local function save_snapshot()
+    if pcall(fsx.write_table, nodes_path, hub.snapshot_nodes()) then
+      snapshot_due, snapshot_at = false, os.clock()
+    else
+      log.warn("could not save the node snapshots (is the disk full?)")
+    end
+  end
+
   local handlers, require_admin = logistics_handlers.new(hub)
 
   --- Move a node's lone-mode levels to the controller (once).
@@ -171,6 +198,7 @@ local function run(ctx)
     local proxy = (entry and entry.proxy.id == sender) and entry.proxy
       or remote_proxy(rpc, sender, logistics_client.NODE_PROTOCOL)
     hub.update(name, event.data, proxy)
+    snapshot_due = true
     for _, handle in ipairs(ports.check(name, hub.nodes[name].report.blocks)) do
       defer(function()
         local main, err = ports.pair(name, handle, proxy)
@@ -183,26 +211,51 @@ local function run(ctx)
     end
   end
 
+  -- Reports wait here between the loop that receives them and the one that handles them.
+  local REPORT_EVENT = "logistics_controller_report"
+  local reports = {}
+
   local ok, err = pcall(parallel.waitForAny,
     function() rpc.serve(logistics_client.PROTOCOL, handlers) end,
     work_loop,
     function()
-      -- Levels held back by the 2 s limit are checked here.
+      -- Levels held back by the 2 s limit (or the warm-up) are checked here.
       while true do
         sleep(logistics_hub.LEVELS_SECONDS)
         hub.check_levels_if_due()
         hub.check_nodes()
+        if snapshot_due and os.clock() - snapshot_at >= SNAPSHOT_SECONDS then
+          save_snapshot()
+        end
+      end
+    end,
+    function()
+      -- Receiving never waits: it only queues.
+      while true do
+        local _, sender, message, protocol = os.pullEvent("rednet_message")
+        if protocol == logistics_client.NODE_PROTOCOL then
+          reports[#reports + 1] = { sender = sender, message = message }
+          if #reports > MAX_QUEUED_REPORTS then
+            table.remove(reports, 1)
+          end
+          os.queueEvent(REPORT_EVENT)
+        end
       end
     end,
     function()
       while true do
-        local _, sender, message, protocol = os.pullEvent("rednet_message")
-        if protocol == logistics_client.NODE_PROTOCOL then
-          on_report(sender, message)
+        local report = table.remove(reports, 1)
+        if report then
+          on_report(report.sender, report.message)
+        else
+          os.pullEvent(REPORT_EVENT)
         end
       end
     end
   )
+  if snapshot_due then
+    save_snapshot() -- the service is stopping on purpose: keep the latest
+  end
   hub.stop()
   if not ok then
     error(err, 0)

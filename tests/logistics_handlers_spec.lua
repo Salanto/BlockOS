@@ -211,6 +211,52 @@ return function(t)
     t.eq(#handlers.status(ctx).rows, 0)
   end)
 
+  t.it("a restarted hub keeps silent nodes' items and waits before raising levels", function()
+    local import = t.fresh_import()
+    local hub_module = import("logistics_hub")
+    local now = 0
+    hub_module.env.clock = function() return now end
+    local iron = { ["minecraft:iron_ingot"] = { count = 50, label = "Iron Ingot" } }
+    local first = hub_module.new({ config = {}, save = function() return true end })
+    first.update("ores", { totals = iron, blocks = {}, poll_seconds = 10, boot = 1, seq = 4 },
+      { id = 7 })
+    first.update("bulk", { totals = {}, blocks = {}, poll_seconds = 10 }, { id = 8 })
+    local saved = textutils.unserialise(textutils.serialise(first.snapshot_nodes()))
+    t.ok(saved, "the snapshot can be saved as a file")
+
+    local config = { watches = { ["minecraft:iron_ingot"] = { limit = 10 } } }
+    local hub = hub_module.new({ config = config, save = function() return true end })
+    hub.restore_nodes(saved, function(id) return { id = id } end)
+    t.eq(hub.totals()["minecraft:iron_ingot"].count, 50, "a silent node's items still count")
+    t.ok(hub.nodes.ores.proxy.id == 7, "and the hub knows which computer it is")
+    t.ok(hub.is_warming(), "waiting for the saved nodes")
+    hub.update("bulk", { totals = {}, blocks = {}, poll_seconds = 10 }, { id = 8 })
+    t.eq(next(hub.states), nil, "no levels while ores has not reported")
+    t.ok(hub.levels_due, "they stay due")
+
+    hub.update("ores", { totals = iron, blocks = {}, poll_seconds = 10, boot = 2, seq = 1 },
+      { id = 7 })
+    t.ok(not hub.is_warming(), "every known node reported")
+    t.eq(hub.states["minecraft:iron_ingot"].is_low, false, "50 of 10: not low")
+  end)
+
+  t.it("the warm-up ends after a while even if a node stays silent", function()
+    local import = t.fresh_import()
+    local hub_module = import("logistics_hub")
+    local now = 0
+    hub_module.env.clock = function() return now end
+    -- Saved two minutes ago: logi01 was down that long.
+    local saved = { saved_at = os.epoch("utc") - 120000, nodes = {
+      farm = { id = 9, age = 5, report = { totals = {}, blocks = {}, poll_seconds = 10 } },
+    } }
+    local hub = hub_module.new({ config = {}, save = function() return true end })
+    hub.restore_nodes(saved, function(id) return { id = id } end)
+    t.ok(hub.is_warming())
+    t.eq(hub.list_nodes()[1].is_stale, true, "silent for two minutes: stale until it reports")
+    now = hub_module.WARMUP_SECONDS + 1
+    t.ok(not hub.is_warming(), "levels go on without it")
+  end)
+
   t.it("nodes are listed, go stale and can be forgotten", function()
     local import = t.fresh_import()
     local hub_module = import("logistics_hub")
