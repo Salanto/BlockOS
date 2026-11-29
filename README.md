@@ -449,6 +449,16 @@ credited to the oldest run waiting for it; byproducts just go to storage. A cell
 nothing for twice its usual time is stuck; after three times its runs fail (an alert) and
 the inbox is emptied into storage.
 
+**The recipe library.** A recipe taught in a cell can be shared: `logistics library add
+minecraft:iron_ingot from smelt-1` (on that node) puts it in the controller's library under
+the cell's kind, and from then on every node with a `@smelt` cell can make iron ingots, no
+teaching needed. A second smelting cell anywhere doubles smelting without new recipes.
+`logistics library` lists the library; `logistics library prefer minecraft:iron_ingot
+@crush @smelt` says which kind to use first when several nodes can make an item.
+`logistics capabilities` also says how many items the network can make, which kinds exist on
+only one node (losing it stops that work), which library recipes have no machine yet, and
+which cells no recipe uses.
+
 `logistics map` (or `m` in the Storage tab) shows a node as a map: inputs and outputs on the
 left, storage on the right with fill bars, and items flying along the lines as they are sorted
 or requested; Tab shows the next node. Advanced computers get colours and mouse clicks; basic

@@ -30,7 +30,14 @@ local function run(ctx)
   local groups = fs.exists(groups_path) and fsx.read_table(groups_path) or {}
   local cells = fs.exists(cells_path) and fsx.read_table(cells_path) or {}
   local function save()
-    local ok = pcall(fsx.write_table, path, recipes) and pcall(fsx.write_table, groups_path, groups)
+    -- Library recipes come from the hub again after a restart: not saved here.
+    local own = {}
+    for item, recipe in pairs(recipes) do
+      if not recipe.from_library then
+        own[item] = recipe
+      end
+    end
+    local ok = pcall(fsx.write_table, path, own) and pcall(fsx.write_table, groups_path, groups)
       and pcall(fsx.write_table, cells_path, cells)
     if ok then
       return true
@@ -76,10 +83,18 @@ local function run(ctx)
     local lone = services.get("logistics.hub")
     return lone and lone.hub or nil
   end
+  local library_checked = nil
   local function ask_for_work()
     local free = crafter.free()
-    if next(free) == nil then
+    -- With nothing to offer it still asks now and then while it has cells: the answer
+    -- carries the library's version, and library recipes may give its cells work.
+    local wants_library = next(crafter.cells) ~= nil and (crafter.library_version == nil
+      or not library_checked or os.clock() - library_checked > 60)
+    if next(free) == nil and not wants_library then
       return logistics_crafter.CLAIM_SECONDS
+    end
+    if wants_library then
+      library_checked = os.clock()
     end
     asks = asks + 1
     local args = { node = import("net").self_name(), ask = os.epoch("utc") .. ":" .. asks,
@@ -97,6 +112,19 @@ local function run(ctx)
     if not answer then
       ctx.log.warn("asking for crafting work: %s", tostring(err))
       return logistics_crafter.CLAIM_SECONDS
+    end
+    -- The hub's library changed (or was never fetched): take it over.
+    if answer.library and answer.library ~= crafter.library_version then
+      local library
+      if hub and hub.library_get then
+        library = hub.library_get()
+      elseif node.controller_id then
+        library = rpc.call(node.controller_id, logistics_client.PROTOCOL, "library", {},
+          { retries = 1, timeout = 10 })
+      end
+      if type(library) == "table" then
+        crafter.set_library(library)
+      end
     end
     for _, batch in ipairs(answer.batches or {}) do
       local started, start_error = crafter.start(batch.item, batch.count, batch.tag)

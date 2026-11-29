@@ -593,4 +593,73 @@ return function(t)
       local batch = assert(batch_for(answer, PLANKS))
       t.ok(hub.book.by_tag(batch.tag).id ~= refill.id, "the player's chain went first")
     end)
+
+  -- A hub over nodes whose reports the test writes: { [name] = crafting table }.
+  local function library_hub(nodes, saved)
+    local import = t.fresh_import()
+    import("roles").env.is_joined = function() return false end
+    import("logistics_alarms").env.broadcast = function() end
+    local hub = import("logistics_hub").new({ config = {}, save = function() return true end,
+      library = { save = function(state)
+        saved[#saved + 1] = state
+        return true
+      end } })
+    for name, crafting in pairs(nodes) do
+      hub.update(name, { totals = { [COPPER] = { count = 99, label = "Copper" },
+        [ZINC] = { count = 99, label = "Zinc" } }, blocks = {}, poll_seconds = 1000,
+        crafting = crafting }, {})
+    end
+    return hub, import
+  end
+
+  t.it("the library: recipes by kind, a version nodes compare, checked recipes", function()
+    local saved = {}
+    local hub = library_hub({ smeltery = { recipes = {}, claims = true } }, saved)
+    t.eq(hub.library_get().version, 0)
+    t.ok(not hub.library_set({ item = BRASS, kind = "mix", inputs = { [COPPER] = 1 } }),
+      "a kind starts with @")
+    t.ok(not hub.library_set({ item = BRASS, kind = "@mix", inputs = {} }), "it needs inputs")
+    assert(hub.library_set({ item = BRASS, kind = "@mix", makes = 2,
+      inputs = { [COPPER] = 1, [ZINC] = 1 } }))
+    t.eq(hub.library_get().version, 1)
+    t.eq(#saved, 1, "saved")
+    t.eq(hub.claim("smeltery", "a1", {}).library, 1, "every claim answer carries the version")
+    assert(hub.library_del(BRASS))
+    t.eq(hub.library_get().version, 2)
+    t.ok(not hub.library_del(BRASS))
+  end)
+
+  t.it("the path order picks which node's recipe a chain uses", function()
+    local hub = library_hub({
+      ["a-mixer"] = { recipes = { BRASS }, claims = true, kinds = { [BRASS] = "@mix" },
+        needs = { [BRASS] = { [COPPER] = 1, [ZINC] = 1 } } },
+      ["b-alloyer"] = { recipes = { BRASS }, claims = true, kinds = { [BRASS] = "@alloy" },
+        needs = { [BRASS] = { [COPPER] = 3 } } },
+    }, {})
+    local plain = hub.preview(BRASS, 1)
+    t.eq(plain.use[ZINC], 1, "without an order: the first node by name")
+    assert(hub.path_order_set(BRASS, { "@alloy" }))
+    local preferred = hub.preview(BRASS, 1)
+    t.eq(preferred.use[COPPER], 3, "the alloy smelter's recipe")
+    t.eq(preferred.use[ZINC], nil)
+    t.eq(hub.library_get().order[BRASS][1], "@alloy")
+    assert(hub.path_order_set(BRASS, {}))
+    t.eq(hub.library_get().order[BRASS], nil, "an empty order clears it")
+  end)
+
+  t.it("the capability map counts what can be made and shows the gaps", function()
+    local hub = library_hub({
+      forge = { recipes = { BRASS }, claims = true, kinds = { [BRASS] = "@mix" },
+        units = { ["mix-1"] = { slots = 2, busy = 0, kind = "@mix" },
+          ["saw-1"] = { slots = 1, busy = 0, kind = "@saw" } } },
+    }, {})
+    assert(hub.library_set({ item = "ae2:printed_logic_processor", kind = "@inscribe",
+      inputs = { [COPPER] = 1 } }))
+    local map = hub.capabilities()
+    t.eq(map.craftable, 1, "brass; nothing inscribes")
+    t.eq(map.no_machine["@inscribe"], 1)
+    t.eq(map.no_recipe[1], "@saw", "a saw cell no recipe uses")
+    t.eq(map.single_node[1], "@mix")
+    t.eq(map.totals["@mix"].slots, 2, "cells add up by kind")
+  end)
 end

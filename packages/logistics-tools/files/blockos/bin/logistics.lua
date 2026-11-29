@@ -39,6 +39,8 @@
 --   logistics order show <id>          the order's chain, why parts wait, its log
 --   logistics order cancel|resume <id>       stop an order, or resume a held one
 --   logistics capabilities             crafting machine slots per node and in total
+--   logistics library ...              shared recipes any cell of their kind runs, and
+--                                      which kind to prefer per item
 --   logistics cell ...                 on a crafting node: cells (machines behind an inbox
 --                                      and an outbox), producers, teaching them
 --   logistics rename <name> | --clear  on the controller: register as logistics-<name>
@@ -73,6 +75,7 @@ local function print_usage()
   print("       logistics order show|cancel|resume <id>")
   print("       logistics capabilities (or pools): crafting machines per node")
   print("       logistics cell list | scan | add | producer | teach | makes | del")
+  print("       logistics library [list] | add <item> from <cell> | del | prefer")
   print("       logistics rename <name> | rename --clear")
 end
 
@@ -591,6 +594,8 @@ elseif command == "craft" then
   import("logistics_craft_cli").run(options.words, function() return connect(options) end)
 elseif command == "order" or command == "orders" then
   import("logistics_craft_cli").orders(options.words, function() return connect(options) end)
+elseif command == "library" then
+  import("logistics_craft_cli").library(options.words, function() return connect(options) end)
 elseif command == "cell" then
   import("logistics_craft_cli").cells(options.words)
 elseif command == "capabilities" or command == "pools" then

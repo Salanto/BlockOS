@@ -19,6 +19,8 @@
 local NODES_FILE = "etc/blockos/logistics-nodes"
 -- CraftNet's orders and demands (craftnet_book), so a restart loses no order.
 local BOOK_FILE = "etc/blockos/craftnet-book"
+-- CraftNet's shared recipe library and path orders.
+local LIBRARY_FILE = "etc/blockos/craftnet-library"
 -- Seconds between saves of the node snapshots (reports arrive every few seconds).
 local SNAPSHOT_SECONDS = 60
 -- Reports waiting to be handled; past this the oldest go (each one is full state).
@@ -107,6 +109,15 @@ local function run(ctx)
   local ports = logistics_ports.new(config, save)
   local book_path = import("paths").top(BOOK_FILE)
   local hub = logistics_hub.new({
+    library = (function()
+      local library_path = import("paths").top(LIBRARY_FILE)
+      return {
+        state = fs.exists(library_path) and fsx.read_table(library_path) or nil,
+        save = function(state)
+          return pcall(fsx.write_table, library_path, state)
+        end,
+      }
+    end)(),
     book = {
       state = fs.exists(book_path) and fsx.read_table(book_path) or nil,
       save = function(state)

@@ -205,6 +205,42 @@ function logistics_crafter.new(options)
     return clean
   end
 
+  --- Take over the hub's library: each recipe for a kind this node has a cell of becomes
+  -- a recipe for that cell (the first such cell by name). Recipes taught on this node win;
+  -- library recipes are never saved here (`from_library`).
+  -- @tparam table library { version, recipes = { [item] = { item, makes, kind, inputs } } }
+  function crafter.set_library(library)
+    for item, recipe in pairs(recipes) do
+      if recipe.from_library then
+        recipes[item] = nil
+      end
+    end
+    local cells_by_kind = {}
+    local names = {}
+    for name in pairs(cell_defs) do
+      names[#names + 1] = name
+    end
+    table.sort(names)
+    for _, name in ipairs(names) do
+      local kind = cell_defs[name].kind
+      if kind and not cell_defs[name].producer and not cells_by_kind[kind] then
+        cells_by_kind[kind] = name
+      end
+    end
+    for item, recipe in pairs(type(library.recipes) == "table" and library.recipes or {}) do
+      local cell = cells_by_kind[recipe.kind]
+      if cell and not recipes[item] then
+        local clean = logistics_recipes.clean({ item = item, makes = recipe.makes, cell = cell,
+          inputs = recipe.inputs, timeout = recipe.timeout })
+        if clean then
+          clean.from_library = true
+          recipes[item] = clean
+        end
+      end
+    end
+    crafter.library_version = library.version
+  end
+
   -- The crafter's jobs whose recipe runs in a cell, oldest first.
   local function cell_jobs(name)
     local list = {}
@@ -219,12 +255,14 @@ function logistics_crafter.new(options)
 
   --- What the controller learns from each report.
   function crafter.summary()
-    local list, needs, makes = {}, {}, {}
+    local list, needs, makes, kinds = {}, {}, {}, {}
     for item, recipe in pairs(recipes) do
       if recipe.is_ready then
         list[#list + 1] = item
         needs[item] = logistics_recipes.ingredients(recipe)
         makes[item] = recipe.makes or 1
+        local def = recipe.cell and cell_defs[recipe.cell]
+        kinds[item] = def and def.kind or nil
       end
     end
     table.sort(list)
@@ -239,8 +277,9 @@ function logistics_crafter.new(options)
     -- needs: what one run takes, so the controller only asks when it can be made.
     -- claims: this crafter asks for work itself (CraftNet), so it is never pushed jobs;
     -- units: its machines and how busy they are (the capability map).
-    return { recipes = list, needs = needs, makes = makes, jobs = jobs, claims = true,
-      units = crafter.units() }
+    -- kinds: the cell kind of each cell recipe (for path orders and the capability map).
+    return { recipes = list, needs = needs, makes = makes, kinds = kinds, jobs = jobs,
+      claims = true, units = crafter.units() }
   end
 
   ---------------------------------------------------------------------------

@@ -247,4 +247,32 @@ return function(t)
     assert(crafter.set_cell("smelt", nil))
     t.eq(crafter.cells.smelt, nil)
   end)
+
+  t.it("library recipes become recipes of a cell of their kind; taught ones win", function()
+    local world = new_node({ [RAW] = 10 })
+    local crafter = t.fresh_import()("logistics_crafter").new({
+      node = world.node,
+      recipes = {},
+      cells = {},
+      save = function() return true end,
+      clock = function() return world.now end,
+    })
+    assert(crafter.set_cell("smelt-b", { kind = "@smelt", inbox = "in", outbox = "out" }))
+    assert(crafter.set_cell("smelt-a", { kind = "@smelt", inbox = "in2", outbox = "out2" }))
+    crafter.set_library({ version = 4, recipes = {
+      [INGOT] = { item = INGOT, makes = 1, kind = "@smelt", inputs = { [RAW] = 1 } },
+      [CONCRETE] = { item = CONCRETE, makes = 8, kind = "@mix", inputs = { [SAND] = 4 } },
+    } })
+    t.eq(crafter.library_version, 4)
+    local recipe = crafter.recipe(INGOT)
+    t.ok(recipe and recipe.from_library, "derived from the library")
+    t.eq(recipe.cell, "smelt-a", "the first cell of that kind by name")
+    t.eq(crafter.recipe(CONCRETE), nil, "no @mix cell here")
+    t.eq(crafter.summary().kinds[INGOT], "@smelt")
+    assert(crafter.set_recipe({ item = INGOT, cell = "smelt-b", inputs = { [RAW] = 2 } }))
+    crafter.set_library({ version = 5, recipes = {
+      [INGOT] = { item = INGOT, makes = 1, kind = "@smelt", inputs = { [RAW] = 1 } } } })
+    t.eq(crafter.recipe(INGOT).cell, "smelt-b", "the recipe taught here wins")
+    t.eq(crafter.recipe(INGOT).inputs[RAW], 2)
+  end)
 end

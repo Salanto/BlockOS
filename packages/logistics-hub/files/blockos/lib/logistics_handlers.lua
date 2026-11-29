@@ -63,6 +63,9 @@ local ARGS = {
     preview = { type = "boolean", optional = true }, -- only say what it would take
   },
   order_id = { id = { type = "number", min = 1 } },
+  library_set = { recipe = "table" },
+  library_del = { item = ITEM },
+  path_order = { item = ITEM, order = { type = "table", optional = true } },
   -- A crafting node asks for work: `free` [item] = { runs, makes } (logistics_hub_craftnet).
   claim = {
     node = { type = "string", max = 32 },
@@ -432,6 +435,39 @@ function logistics_handlers.new(hub)
   handlers.order_resume = with_args(ARGS.order_id, user_op(function(_, args)
     return hub.order_resume(math.floor(args.id))
   end))
+
+  --- The shared recipe library (any user may look; nodes fetch it too).
+  handlers.library = function(ctx)
+    local ok, err = require_user(ctx)
+    if not ok and not ctx.computer_token then
+      return nil, err
+    end
+    return hub.library_get()
+  end
+
+  handlers.library_set = with_args(ARGS.library_set, function(ctx, args)
+    local ok, err = require_admin(ctx)
+    if not ok then
+      return nil, err
+    end
+    return hub.library_set(args.recipe)
+  end)
+
+  handlers.library_del = with_args(ARGS.library_del, function(ctx, args)
+    local ok, err = require_admin(ctx)
+    if not ok then
+      return nil, err
+    end
+    return hub.library_del(args.item)
+  end)
+
+  handlers.path_order = with_args(ARGS.path_order, function(ctx, args)
+    local ok, err = require_admin(ctx)
+    if not ok then
+      return nil, err
+    end
+    return hub.path_order_set(args.item, args.order)
+  end)
 
   --- Machine slots per node and in total (the capability map).
   handlers.capabilities = user_op(function(_, _, visible)

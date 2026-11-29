@@ -175,6 +175,22 @@ function logistics_craft_cli.capabilities(connect)
     ui.print(head, row.online and "text" or "warn")
     ui.print("  " .. (#units > 0 and table.concat(units, ", ") or "no machine units"), "dim")
   end
+  ui.title("What the network can make")
+  ui.print(string.format("%d items can be made.", map.craftable or 0))
+  if map.single_node and #map.single_node > 0 then
+    ui.print("Only on one node: " .. table.concat(map.single_node, ", "), "warn")
+  end
+  local missing = {}
+  for kind, count in pairs(map.no_machine or {}) do
+    missing[#missing + 1] = kind .. " (" .. count .. " recipes)"
+  end
+  table.sort(missing)
+  if #missing > 0 then
+    ui.print("Recipes with no machine: " .. table.concat(missing, ", "), "warn")
+  end
+  if map.no_recipe and #map.no_recipe > 0 then
+    ui.print("Machines no recipe uses: " .. table.concat(map.no_recipe, ", "), "dim")
+  end
   local totals = {}
   for unit, figures in pairs(map.totals) do
     local only_one = figures.nodes == 1 and " (one node)" or ""
@@ -188,6 +204,90 @@ function logistics_craft_cli.capabilities(connect)
     for _, row in ipairs(totals) do
       ui.print(row.text)
     end
+  end
+end
+
+--- `logistics library ...`: the recipes every node with a cell of their kind can run.
+-- @tparam {string...} words (words[1] == "library")
+-- @tparam function connect function() -> connection | nil
+function logistics_craft_cli.library(words, connect)
+  local action = words[2] or "list"
+  if action == "help" then
+    print("Usage: logistics library [list]")
+    print("       logistics library add <item> from <cell>   (on the node with that cell)")
+    print("       logistics library del <item> | prefer <item> [@kind...]")
+    return
+  end
+  local connection = connect()
+  if not connection then
+    return
+  end
+  if action == "list" then
+    local library, err = connection.call("library")
+    if not library then
+      return fail(err)
+    end
+    ui.title("Recipe library (version " .. tostring(library.version) .. ")")
+    local items = {}
+    for item in pairs(library.recipes) do
+      items[#items + 1] = item
+    end
+    table.sort(items)
+    if #items == 0 then
+      ui.print("Empty: teach a cell, then 'logistics library add <item> from <cell>'.", "dim")
+    end
+    for _, item in ipairs(items) do
+      local recipe = library.recipes[item]
+      local parts = {}
+      for input, count in pairs(recipe.inputs) do
+        parts[#parts + 1] = count .. " " .. (input:match(":(.*)") or input)
+      end
+      table.sort(parts)
+      ui.print(string.format("%s: %d %s <- %s", recipe.kind, recipe.makes,
+        item:match(":(.*)") or item, table.concat(parts, ", ")))
+    end
+    for item, order in pairs(library.order) do
+      ui.print("prefer for " .. item .. ": " .. table.concat(order, ", "), "dim")
+    end
+  elseif action == "add" and words[3] and words[4] == "from" and words[5] then
+    local crafter = import("services").get("logistics.crafter")
+    if not crafter then
+      return fail("Run this on the node with the cell (logistics-crafter).")
+    end
+    local def = crafter.cells[words[5]]
+    local recipe = crafter.recipe(words[3])
+    if not (def and def.kind) then
+      return fail("No cell called " .. words[5] .. " with a kind (@smelt ...).")
+    end
+    if not (recipe and recipe.cell == words[5]) then
+      return fail("No recipe for " .. words[3] .. " in the cell " .. words[5] .. ".")
+    end
+    local kept, err = connection.call("library_set", { recipe = { item = recipe.item,
+      makes = recipe.makes, kind = def.kind, inputs = recipe.inputs, timeout = recipe.timeout } })
+    if not kept then
+      return fail(err)
+    end
+    ui.print("Every " .. def.kind .. " cell can make " .. recipe.item .. " now.", "ok")
+  elseif action == "del" and words[3] then
+    local ok, err = connection.call("library_del", { item = words[3] })
+    if not ok then
+      return fail(err)
+    end
+    ui.print("Removed " .. words[3] .. " from the library.", "ok")
+  elseif action == "prefer" and words[3] then
+    local order = {}
+    for index = 4, #words do
+      order[#order + 1] = words[index]
+    end
+    local ok, err = connection.call("path_order", { item = words[3], order = order })
+    if not ok then
+      return fail(err)
+    end
+    ui.print(#order > 0 and ("For " .. words[3] .. ": " .. table.concat(order, ", ") .. " first.")
+      or ("No preference for " .. words[3] .. " any more."), "ok")
+  else
+    print("Usage: logistics library [list] | add <item> from <cell> | del <item>")
+    print("       logistics library prefer <item> [@kind...]")
   end
 end
 

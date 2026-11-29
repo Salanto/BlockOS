@@ -21,6 +21,11 @@
 -- its own result (a loop) or a chain deeper than MAX_DEPTH is refused, and a demand
 -- whose ingredient nothing makes is blocked with the reason.
 --
+-- The library: recipes kept on the hub that name a cell kind (@smelt) instead of a node,
+-- so every node with a cell of that kind can run them. Nodes fetch it when the version in
+-- a claim answer changes. A path order per item says which kind to prefer when several
+-- nodes can make it.
+--
 -- Nothing is handed out while the hub warms up after a restart: stock is not known yet.
 -- @module logistics_hub_craftnet
 
@@ -58,6 +63,13 @@ function logistics_hub_craftnet.attach(hub, internal)
   book.restore(book_options.state)
   hub.book = book
   local saved_at = nil
+  -- The library: { version, recipes = { [item] = recipe }, order = { [item] = { kind... } } }
+  local library_options = options.library or {}
+  local library = type(library_options.state) == "table" and library_options.state or {}
+  library.recipes = type(library.recipes) == "table" and library.recipes or {}
+  library.order = type(library.order) == "table" and library.order or {}
+  library.version = tonumber(library.version) or 0
+  hub.library = library
   local answers, answer_order = {}, {} -- recent claim answers by "node/ask"
   local stopping = {} -- [tag] = clock of the last stop sent for a stray job
 
@@ -362,19 +374,34 @@ function logistics_hub_craftnet.attach(hub, internal)
     return ((hub.totals()[item] or {}).label) or item
   end
 
-  -- The recipe for an item: the first online node (by name) that has one.
+  -- The recipe for an item: among online nodes that have one, the first whose kind comes
+  -- first in the item's path order (library.order), else the first by name.
   -- @treturn string|nil node, table needs per run, number makes per run
   local function recipe_for(item, visible)
+    local order = library.order[item] or {}
+    local best, best_rank = nil, math.huge
     for _, name in ipairs(hub.node_names(visible)) do
       local entry = hub.nodes[name]
       local crafting = entry.report.crafting
       if crafting and not internal.is_stale(entry) then
         for _, craftable in ipairs(crafting.recipes or {}) do
           if craftable == item then
-            return name, needs_of(name, item), makes_of(name, item)
+            local kind = crafting.kinds and crafting.kinds[item]
+            local rank = #order + 1
+            for index, wanted in ipairs(order) do
+              if wanted == kind then
+                rank = index
+              end
+            end
+            if rank < best_rank then
+              best, best_rank = name, rank
+            end
           end
         end
       end
+    end
+    if best then
+      return best, needs_of(best, item), makes_of(best, item)
     end
     return nil
   end
@@ -586,7 +613,7 @@ function logistics_hub_craftnet.attach(hub, internal)
     if answers[key] then
       return answers[key]
     end
-    local wait = { wait = logistics_hub_craftnet.WAIT_SECONDS }
+    local wait = { wait = logistics_hub_craftnet.WAIT_SECONDS, library = library.version }
     if hub.is_warming() or not hub.nodes[name] then
       return wait
     end
@@ -614,9 +641,9 @@ function logistics_hub_craftnet.attach(hub, internal)
         book.block(demand, "waiting for ingredients")
       end
     end
-    local answer = wait
+    local answer = { wait = wait.wait, library = library.version }
     if #batches > 0 then
-      answer = { batches = batches }
+      answer = { batches = batches, library = library.version }
       hub.save_book(true) -- saved before the node hears of it
     end
     remember(key, answer)
@@ -681,7 +708,133 @@ function logistics_hub_craftnet.attach(hub, internal)
         end
       end
     end
+    -- What can be made, and the gaps.
+    local craftable, kinds_used = {}, {}
+    for _, name in ipairs(hub.node_names(visible)) do
+      local entry = hub.nodes[name]
+      local crafting = entry.report.crafting
+      if crafting and not internal.is_stale(entry) then
+        for _, item in ipairs(crafting.recipes or {}) do
+          craftable[item] = true
+          local kind = crafting.kinds and crafting.kinds[item]
+          if kind then
+            kinds_used[kind] = true
+          end
+        end
+      end
+    end
+    local no_machine = {}
+    for item, recipe in pairs(library.recipes) do
+      kinds_used[recipe.kind] = true
+      local total = result.totals[recipe.kind]
+      if total and total.slots > 0 then
+        craftable[item] = true
+      else
+        no_machine[recipe.kind] = (no_machine[recipe.kind] or 0) + 1
+      end
+    end
+    result.craftable, result.single_node = 0, {}
+    result.no_machine, result.no_recipe = no_machine, {}
+    for _ in pairs(craftable) do
+      result.craftable = result.craftable + 1
+    end
+    for unit, total in pairs(result.totals) do
+      if total.nodes == 1 and total.slots > 0 then
+        result.single_node[#result.single_node + 1] = unit
+      end
+      if unit:sub(1, 1) == "@" and not kinds_used[unit] then
+        result.no_recipe[#result.no_recipe + 1] = unit
+      end
+    end
+    table.sort(result.single_node)
+    table.sort(result.no_recipe)
     return result
+  end
+
+  ---------------------------------------------------------------------------
+  -- The library
+  ---------------------------------------------------------------------------
+
+  local function library_changed()
+    library.version = library.version + 1
+    if library_options.save then
+      local ok, err = library_options.save(library)
+      if not ok then
+        return nil, "could not save the library: " .. tostring(err)
+      end
+    end
+    return true
+  end
+
+  --- The library: recipes by item, path orders and the version nodes compare.
+  -- @treturn table { version, recipes, order }
+  function hub.library_get()
+    return { version = library.version, recipes = library.recipes, order = library.order }
+  end
+
+  --- Add or replace a library recipe: { item, makes?, kind = "@...", inputs, timeout? }.
+  -- @tparam table recipe
+  -- @treturn[1] table the recipe kept
+  -- @treturn[2] nil
+  -- @treturn[2] string why not
+  function hub.library_set(recipe)
+    if type(recipe) ~= "table" or type(recipe.item) ~= "string"
+      or not recipe.item:match("^[%w_%-%.]+:[%w_%-%./]+$") then
+      return nil, "a library recipe needs the item id it makes"
+    end
+    if type(recipe.kind) ~= "string" or not recipe.kind:match("^@[%w_%-]+$") then
+      return nil, "a library recipe names a cell kind like @smelt"
+    end
+    local inputs = {}
+    for item, count in pairs(type(recipe.inputs) == "table" and recipe.inputs or {}) do
+      if type(item) ~= "string" or type(count) ~= "number" or count < 1 then
+        return nil, "inputs are item ids with a count"
+      end
+      inputs[item] = math.floor(count)
+    end
+    if next(inputs) == nil then
+      return nil, "a library recipe needs inputs"
+    end
+    local kept = { item = recipe.item, makes = math.max(1, math.floor(tonumber(recipe.makes) or 1)),
+      kind = recipe.kind, inputs = inputs, timeout = tonumber(recipe.timeout) }
+    library.recipes[recipe.item] = kept
+    local ok, err = library_changed()
+    if not ok then
+      return nil, err
+    end
+    return kept
+  end
+
+  --- Remove a library recipe.
+  -- @tparam string item
+  function hub.library_del(item)
+    if not library.recipes[item] then
+      return nil, "the library has no recipe for " .. tostring(item)
+    end
+    library.recipes[item] = nil
+    local ok, err = library_changed()
+    if not ok then
+      return nil, err
+    end
+    return {}
+  end
+
+  --- Which kinds to prefer for an item, first first (empty: no preference).
+  -- @tparam string item
+  -- @tparam {string...} order
+  function hub.path_order_set(item, order)
+    local kinds = {}
+    for _, kind in ipairs(type(order) == "table" and order or {}) do
+      if type(kind) == "string" and kind:match("^@[%w_%-]+$") then
+        kinds[#kinds + 1] = kind
+      end
+    end
+    library.order[item] = #kinds > 0 and kinds or nil
+    local ok, err = library_changed()
+    if not ok then
+      return nil, err
+    end
+    return { order = kinds }
   end
 
   ---------------------------------------------------------------------------
