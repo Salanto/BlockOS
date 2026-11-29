@@ -293,12 +293,23 @@ return function(t)
       note = "missing zinc" } })
     hub.craftnet_tick()
     t.eq(hub.orders()[1].state, "held")
-    t.eq(#world.alerts, 1)
-    t.eq(world.alerts[1].level, "warn")
-    t.ok(world.alerts[1].key:find(tostring(placed.order)), "keyed by the order's id")
+    -- The failed job raises its own alert too (as before CraftNet); look at the held ones.
+    local function held_alerts()
+      local list = {}
+      for _, alert in ipairs(world.alerts) do
+        if alert.key:find("^craft%-held/") then
+          list[#list + 1] = alert
+        end
+      end
+      return list
+    end
+    t.eq(#held_alerts(), 1)
+    t.eq(held_alerts()[1].level, "warn")
+    t.eq(held_alerts()[1].key, "craft-held/" .. placed.order, "keyed by the order's id")
     assert(hub.order_resume(placed.order))
-    t.eq(world.alerts[2].level, "ok")
-    t.eq(world.alerts[2].key, world.alerts[1].key)
+    t.eq(#held_alerts(), 2)
+    t.eq(held_alerts()[2].level, "ok")
+    t.eq(held_alerts()[2].key, held_alerts()[1].key)
   end)
 
   t.it("players order through the handlers and see the list", function()
