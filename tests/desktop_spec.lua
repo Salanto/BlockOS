@@ -318,7 +318,7 @@ return function(t)
       local import = t.fresh_import()
       local screen = window.create(term.current(), 1, 1, 40, 10, false)
       local previous = term.redirect(screen)
-      local got, shown = {}, nil
+      local got = {}
       local rows = { { name = "Iron Ingot", id = "minecraft:iron_ingot" },
         { name = "Iron Nugget", id = "minecraft:iron_nugget" },
         { name = "Brass Ingot", id = "create:brass_ingot" } }
@@ -345,7 +345,7 @@ return function(t)
         { "char", "q" },
       })
       term.redirect(previous)
-      shown = screen.getLine(3)
+      local shown = screen.getLine(3)
       t.eq(got[1], "Brass Ingot", "found by its id too, every word must match")
       t.eq(got[2], "Iron Nugget", "the second iron row")
       t.eq(#got, 2, "no action on an empty result")
