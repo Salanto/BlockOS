@@ -33,7 +33,7 @@ logistics_client.REPORT_SCHEMA = {
   poll_seconds = { type = "number", optional = true },
   pos = { type = "table", optional = true },
   crafting = { type = "table", optional = true }, -- { recipes = {item...}, jobs = {...} }
-  kind = { type = "string", optional = true, max = 16 }, -- storage | combined | crafting
+  kind = { type = "string", optional = true, max = 16 }, -- storage|combined|crafting|access
   hold = { type = "boolean", optional = true }, -- it has a hold chest
 }
 

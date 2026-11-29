@@ -458,6 +458,13 @@ group. Blocks you set to `ignore` yourself stay ignored. It cannot see recipes (
 use the library) or cells. For furnaces, blast furnaces and smokers it knows the slots, so a
 taught recipe puts fuel in the fuel slot and the rest in the input slot.
 
+**Access points (a terminal's chests).** A computer far from storage, with an input and an
+output chest next to it: install `logistics-node` there and put the two chests and a port
+on its own chest cable; the port's second modem goes on logi01's main cable. With no storage
+chests it is an access point: whatever goes into its input is sent through its port into the
+network (filtered chests first), and items requested to its output cross to it through the
+ports. Add `logistics-tools` to use it as a terminal too.
+
 **Storage, crafting, or both.** A node is whatever its chests make it: storage chests make
 a storage node, machines with `logistics-crafter` a crafting node, both a combined node (most
 machine rooms: machines are fed from the node's own stock with one direct push).

@@ -419,6 +419,9 @@ return function(t)
       t.eq(carried[1].output, nil)
       t.eq(hub.home_for("store-b", "minecraft:gold_ingot"), "store-a",
         "nobody has it: the first storage node by name (never a crafting-only one)")
+      report("terminal", "access", 999)
+      t.eq(hub.home_for("smeltery", "minecraft:iron_ingot"), "store-b",
+        "an access point (a terminal's chests) is never a home, even holding the most")
     end)
 
   t.it("claims: player orders before refills; private nodes only serve their own", function()

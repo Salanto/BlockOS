@@ -224,7 +224,10 @@ function logistics_node.new(options)
       -- Items a filtered chest on another node takes leave through the port (not while a
       -- crossing holds it); the controller carries them there right after.
       local away = nil
-      if not skip_ports and next(node.away_filters) and node.deposit then
+      if not skip_ports and node.deposit and not node.has_storage() then
+        -- An access point keeps nothing: everything from its inputs goes into the network.
+        away = function() return true end
+      elseif not skip_ports and next(node.away_filters) and node.deposit then
         away = function(key) return logistics.filter_accepts(node.away_filters, key) end
       end
       local _, sort_failures, sent = node.lock.exclusive(logistics_sorting.sort_inputs,
@@ -503,10 +506,15 @@ function logistics_node.new(options)
   --- What this node is: "storage", "combined" (storage and crafting) or "crafting"
   -- (machines only). Its chest roles and logistics-crafter decide; nothing is configured.
   -- @treturn string
+  -- "access": no storage chests and no crafter, only inputs, outputs and a port: a
+  -- terminal's chests far from storage (an access point).
   function node.kind()
     local has_storage, has_crafter = node.has_storage(), node.crafter ~= nil
     if has_crafter and not has_storage then
       return "crafting"
+    end
+    if not has_storage then
+      return "access"
     end
     return has_crafter and "combined" or "storage"
   end

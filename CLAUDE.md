@@ -273,7 +273,7 @@ minutes marks the service `failed`. `condition` returning false marks it `n/a`.
   ones a plain shell. Logout drops the whole session, including tabs. A desktop crash falls
   back to the plain session. The desktop is the one place where usability beats "minimal":
   it stays optional, and everything still works from the keyboard on a basic computer.
-- Storage, crafting, or both: a node's kind comes from its chests (storage role = a storage side; machine blocks with logistics-crafter = a crafting side). Four rules for every node: machine contents are never stock; results land in a storage side (own, else a home node through the port, `hub.deposit`); the crafter makes at most `logistics_crafter.MAX_CALLS` peripheral calls per round and reports its `load`; reports carry the kind.
+- Access points: a node with neither storage chests nor a crafter is `access` (a terminal's input/output and a port): its inputs all go through the port into the network, and it is never a home for items. Storage, crafting, or both: a node's kind comes from its chests (storage role = a storage side; machine blocks with logistics-crafter = a crafting side). Four rules for every node: machine contents are never stock; results land in a storage side (own, else a home node through the port, `hub.deposit`); the crafter makes at most `logistics_crafter.MAX_CALLS` peripheral calls per round and reports its `load`; reports carry the kind.
 - Turtle services only use read-only turtle functions (never move, dig or select). Two
   exceptions: `turtle-remote` (driving is its purpose, and it only acts on a logged-in domain
   user's request) and `logistics-agent`, the workbench (`logistics_bench`: it selects, sucks

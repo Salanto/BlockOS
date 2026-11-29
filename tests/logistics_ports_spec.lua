@@ -259,6 +259,22 @@ return function(t)
     t.ok(not node.inspect("chest_9"), "an unknown block is an error")
   end)
 
+  t.it("an access point (a terminal's chests) sends its input into the network", function()
+    local chests, api_for = new_world()
+    local node = new_node(api_for("a"), { chest_1 = "input", chest_2 = "port" },
+      function() return 0 end)
+    local sent = {}
+    node.deposit = function(items)
+      sent[#sent + 1] = items
+      return { moved = 0 }
+    end
+    node.round()
+    t.eq(node.kind(), "access", "no storage chests, no crafter")
+    t.eq(count(chests.a_port, "iron"), 50, "the input went into the port")
+    t.eq(sent[1] and sent[1].iron, 50, "and the controller was asked to carry it home")
+    t.eq(node.report().kind, "access")
+  end)
+
   t.it("a crafting-only node sends results home through its port", function()
     local chests, api_for = new_world()
     local now = 0

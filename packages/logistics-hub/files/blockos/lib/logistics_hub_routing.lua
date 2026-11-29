@@ -362,7 +362,9 @@ function logistics_hub_routing.attach(hub, internal)
   -- A node that can take items into storage (not a crafting-only node).
   local function stores(name)
     local entry = hub.nodes[name]
-    return entry ~= nil and entry.report.kind ~= "crafting" and not is_stale(entry)
+    -- Crafting-only nodes and access points (a terminal's chests) store nothing.
+    local kind = entry and entry.report.kind
+    return entry ~= nil and kind ~= "crafting" and kind ~= "access" and not is_stale(entry)
   end
 
   -- Does one of a node's storage chests have a filter that takes the item?
