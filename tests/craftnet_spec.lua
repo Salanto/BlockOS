@@ -757,7 +757,7 @@ return function(t)
     t.ok(link.call("deposit", { node = "n", items = {} }).remote)
     t.eq(sent[1].id, 7)
     t.eq(sent[1].op, "deposit")
-    found["logistics.controller"] = { supply = function(name, item, count, target, visible, tag)
+    found["logistics.controller"] = { supply = function(name, _, _, _, visible, tag)
       return { direct = true, name = name, tag = tag, visible = visible }
     end }
     local direct = link.call("supply", { node = "n", item = "x", count = 1, target = "m",
