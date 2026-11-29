@@ -176,7 +176,9 @@ function logistics_node.new(options)
 
   --- One round: read every block, then sort the inputs into storage.
   function node.round()
-    local totals, blocks, failures, inventories = logistics_sources.read_all(sources, role_of)
+    node.twins = node.twins or {}
+    local totals, blocks, failures, inventories = logistics_sources.read_all(sources, role_of,
+      { twins = node.twins, exclusive = node.lock.exclusive })
     node.inventories, node.totals, node.sources_read = inventories, totals, blocks
     -- Chest rules: which items a chest takes, and hold chests.
     for _, inventory in ipairs(inventories) do
@@ -218,6 +220,7 @@ function logistics_node.new(options)
         pos = entry and entry.pos,
         filter = entry and entry.filter,
         hold = entry and entry.hold,
+        twin_of = inventory.twin_of, -- the other half of a double chest (counted there)
       }
     end
     -- A re-placed modem gives its chest a new name; the old entry shows up here so it

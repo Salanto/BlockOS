@@ -138,6 +138,37 @@ function inventory.list(name)
   return inventory.peripheral.wrap(name).list()
 end
 
+--- Are two peripherals one inventory (the two halves of a double chest, each with its own
+-- modem)? One item goes from a filled slot of `a` into an empty slot of `b`; if `a` then
+-- shows it in that slot too, they are the same inventory. The item goes back either way.
+-- @tparam string a
+-- @tparam string b
+-- @treturn boolean|nil true or false, nil when it cannot tell (no filled or empty slot)
+function inventory.same_inventory(a, b)
+  local first = inventory.peripheral.wrap(a)
+  local slots = first.list()
+  local size = inventory.size(a)
+  local filled, empty = nil, nil
+  for slot = 1, size do
+    if slots[slot] and not filled then
+      filled = slot
+    elseif not slots[slot] and not empty then
+      empty = slot
+    end
+  end
+  if not (filled and empty) then
+    return nil
+  end
+  local moved = first.pushItems(b, filled, 1, empty)
+  if moved ~= 1 then
+    return nil
+  end
+  local is_same = first.list()[empty] ~= nil
+  -- Back where it was: from b's slot (the same slot of a, when they are one).
+  inventory.peripheral.wrap(b).pushItems(a, empty, 1, filled)
+  return is_same
+end
+
 --- Move items from one slot to another inventory on the same wired network.
 -- @tparam string from Peripheral name.
 -- @tparam string to Peripheral name.

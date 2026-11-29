@@ -412,6 +412,9 @@ function logistics_tool.run(connection)
       if type(info.filter) == "table" and #info.filter > 0 then
         rules = rules .. ", filter: " .. table.concat(info.filter, " ")
       end
+      if info.twin_of then
+        rules = rules .. ", the other half of " .. info.twin_of .. " (counted there)"
+      end
       local text = string.format("%s on %s: %s%s, %s.\n%s", info.handle, info.node, info.role,
         rules, describe_fill(info), logistics_tool.describe_contents(info))
       local suggestion = logistics_tool.suggest_label(info)
@@ -524,7 +527,9 @@ function logistics_tool.run(connection)
     rowless = { f = true, m = true },
     load = function() return connection.call("storages") end,
     describe = function(row)
-      local fill = row.is_missing and "missing" or describe_fill(row)
+      -- The second half of a double chest is counted with its first half.
+      local fill = row.is_missing and "missing"
+        or (row.twin_of and ("half of " .. row.twin_of)) or describe_fill(row)
       local depot = (row.role == "output" and row.pos) and " depot" or ""
       if row.port then
         depot = " " .. row.port

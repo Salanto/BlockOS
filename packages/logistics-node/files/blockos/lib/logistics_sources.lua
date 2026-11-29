@@ -52,13 +52,69 @@ end
 -- log it.
 -- @tparam {table...} sources
 -- @tparam[opt] function role_of function(handle, source) -> role; default: all storage
+-- @tparam[opt] table options { twins = {}, exclusive = fn }: find double chests seen
+--   through two modems (logistics_sources.mark_twins) and count them once
 -- @treturn table [item] = { count, label }
 -- @treturn number How many storage blocks were read.
 -- @treturn {table...} failures: { handle, error } per block that could not be read
 -- @treturn {table...} inventories: { handle, role, source, items?, fill? } per
 --   block found (items only for storage blocks; fill { used, size } when the
 --   source reports it, read here so screens never have to ask the blocks)
-function logistics_sources.read_all(sources, role_of)
+-- The contents of a storage block as one comparable text ("key=count;...").
+local function signature(inventory)
+  local keys = {}
+  for key, found in pairs(inventory.items or {}) do
+    keys[#keys + 1] = key .. "=" .. tostring(found.count)
+  end
+  table.sort(keys)
+  return table.concat(keys, ";")
+end
+
+--- Mark the second half of each double chest (two modems on one inventory): a pair of
+-- storage blocks of one source with the same size and the same contents is checked once
+-- with source.same_inventory (a one-item probe) and remembered in `twins`; the second
+-- half gets `twin_of` and is left out of counting, sorting and requests.
+-- @tparam {table...} inventories As read_all fills them.
+-- @tparam table twins [handle] = the other half's handle; kept between rounds
+-- @tparam[opt] function exclusive Runs a probe under the node's lock: exclusive(fn, ...)
+function logistics_sources.mark_twins(inventories, twins, exclusive)
+  local by_key = {}
+  for _, inventory in ipairs(inventories) do
+    inventory.twin_of = nil
+    if inventory.role == "storage" and inventory.items and next(inventory.items) then
+      local size = inventory.fill and inventory.fill.size or 0
+      local key = tostring(inventory.source) .. "|" .. size .. "|" .. signature(inventory)
+      by_key[key] = by_key[key] or {}
+      table.insert(by_key[key], inventory)
+    end
+  end
+  local seen = {}
+  for _, group in pairs(by_key) do
+    table.sort(group, function(a, b) return a.handle < b.handle end)
+    for index = 2, #group do
+      local first, second = group[1], group[index]
+      if twins[second.handle] == nil and type(first.source.same_inventory) == "function" then
+        local run = exclusive or function(fn, ...) return fn(...) end
+        local ok, is_same = pcall(run, first.source.same_inventory, first.handle, second.handle)
+        if ok and is_same ~= nil then
+          twins[second.handle] = is_same and first.handle or false
+        end
+      end
+      if twins[second.handle] == first.handle then
+        second.twin_of = first.handle
+        seen[second.handle] = true
+      end
+    end
+  end
+  -- A pair whose contents now differ is no pair (a chest was re-placed): ask again later.
+  for handle, other in pairs(twins) do
+    if other and not seen[handle] then
+      twins[handle] = nil
+    end
+  end
+end
+
+function logistics_sources.read_all(sources, role_of, options)
   local totals = {}
   local blocks = 0
   local failures = {}
@@ -94,14 +150,28 @@ function logistics_sources.read_all(sources, role_of)
       parallel.waitForAll(table.unpack(batch))
     end
   end
+  -- Failed reads hold their error in items: keep it apart, so only real lists compare.
   for _, inventory in ipairs(inventories) do
-    if inventory.role == "storage" then
-      local ok, items = inventory.read_ok, inventory.items
+    local is_read = inventory.read_ok and type(inventory.items) == "table"
+    if inventory.role == "storage" and not is_read then
+      inventory.read_error, inventory.items = inventory.items, nil
+    end
+  end
+  if options and options.twins then
+    logistics_sources.mark_twins(inventories, options.twins, options.exclusive)
+  end
+  for _, inventory in ipairs(inventories) do
+    local is_twin = inventory.twin_of ~= nil
+    if is_twin then
       inventory.read_ok = nil
+    end
+    if inventory.role == "storage" and not is_twin then
+      local ok, items, read_error = inventory.read_ok, inventory.items, inventory.read_error
+      inventory.read_ok, inventory.read_error = nil, nil
       if not ok or type(items) ~= "table" then
         failures[#failures + 1] = {
           handle = tostring(inventory.handle),
-          error = ok and "the source returned no item list" or tostring(items),
+          error = ok and "the source returned no item list" or tostring(read_error),
         }
         inventory.items, inventory.fill = nil, nil
       else

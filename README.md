@@ -509,6 +509,12 @@ item, or "create items" when everything is from one mod), set its role, tick its
 from the items inside (or a whole mod), or make it a hold chest. `logistics chest <chest>`
 prints the same contents.
 
+**Double chests.** A double chest with a modem on each half shows up as two inventories
+holding the same slots. The node finds such pairs (same size, same contents), checks once
+by moving one item and putting it back, and from then on counts, sorts into and takes from
+the first half only; the Storage tab shows the other as "half of ...". One modem per
+double chest is still enough.
+
 **Chest filters and hold chests.** `logistics chest <chest> filter <item...>` limits a
 storage chest to some items (`mod:*` takes a whole mod): sorting puts those items there
 first and nothing else goes in; `chest <chest> filter clear` lifts it. `logistics chest

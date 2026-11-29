@@ -287,7 +287,8 @@ end
 ------------------------------------------------------------------------------
 
 local function describe_storage_fill(row)
-  return row.is_missing and "missing" or describe_fill(row)
+  return row.is_missing and "missing"
+    or (row.twin_of and ("half of " .. row.twin_of)) or describe_fill(row)
 end
 
 -- The role, with a chest's rules: "storage (hold)", "storage: iron_ingot, create:*".

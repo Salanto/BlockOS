@@ -58,7 +58,9 @@ end
 local function storage_targets(inventories, source, item, purpose)
   local groups = { {}, {}, {}, {}, {}, {} }
   for _, inventory in ipairs(inventories) do
-    if inventory.role == "storage" and reaches(inventory.source, source) then
+    -- The second half of a double chest is the same slots as its first half: use one.
+    if inventory.role == "storage" and not inventory.twin_of
+      and reaches(inventory.source, source) then
       local group = nil
       if purpose == "store" then
         if not inventory.hold and logistics.filter_accepts(inventory.filter, item) then

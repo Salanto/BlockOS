@@ -5,7 +5,7 @@ return function(t)
   -- A wired network of fake chests whose pushItems really moves items.
   local function fake_network(chests)
     local devices = {}
-    local function push(from, to_name, slot, limit)
+    local function push(from, to_name, slot, limit, to_slot)
       local source, target = chests[from], chests[to_name]
       local stack = source.slots[slot]
       if not (stack and target) then
@@ -14,12 +14,18 @@ return function(t)
       local wanted = math.min(stack.count, limit or stack.count)
       local moved = 0
       -- Top up matching stacks first, then use empty slots (like a real chest).
+      -- A given slot only (to_slot); never the slot it comes from (two names, one chest).
+      local function allowed(target_slot)
+        return (not to_slot or target_slot == to_slot)
+          and not (target == source and target_slot == slot)
+      end
       for target_slot = 1, target.size do
         local here = target.slots[target_slot]
         if moved >= wanted then
           break
         end
-        if here and here.name == stack.name and here.nbt == stack.nbt and here.count < STACK then
+        if allowed(target_slot) and here and here.name == stack.name and here.nbt == stack.nbt
+          and here.count < STACK then
           local amount = math.min(STACK - here.count, wanted - moved)
           here.count = here.count + amount
           moved = moved + amount
@@ -29,7 +35,7 @@ return function(t)
         if moved >= wanted then
           break
         end
-        if not target.slots[target_slot] then
+        if allowed(target_slot) and not target.slots[target_slot] then
           local amount = math.min(STACK, wanted - moved)
           target.slots[target_slot] = { name = stack.name, nbt = stack.nbt, count = amount,
             enchantments = stack.enchantments }
@@ -59,7 +65,9 @@ return function(t)
             return stack and { name = stack.name, count = stack.count, nbt = stack.nbt,
               displayName = stack.name, enchantments = stack.enchantments }
           end,
-          pushItems = function(to_name, slot, limit) return push(name, to_name, slot, limit) end,
+          pushItems = function(to_name, slot, limit, to_slot)
+            return push(name, to_name, slot, limit, to_slot)
+          end,
         },
       }
     end
@@ -322,5 +330,49 @@ return function(t)
     t.ok(not logistics.set_storage_rules(config, "storage_b", { "iron" }), "needs mod:name")
     assert(logistics.set_storage_rules(config, "storage_b", false, false))
     t.eq(config.storages.storage_b, nil, "nothing left: the entry goes")
+  end)
+  t.it("a double chest seen through two modems is counted once", function()
+    local import = t.fresh_import()
+    local double = { size = 54, slots = { [1] = { name = "iron", count = 20 } } }
+    local chests = {
+      left = double, right = double, -- one double chest, a modem on each half
+      other = { size = 54, slots = { [1] = { name = "iron", count = 20 } } }, -- looks the same
+      single = { size = 27, slots = { [1] = { name = "iron", count = 20 } } },
+    }
+    local inventory = import("storage_sources/inventory")
+    inventory.peripheral = fake_network(chests)
+    local sources = import("logistics_sources")
+    local twins = {}
+    local totals, blocks, _, inventories = sources.read_all({ inventory }, nil, { twins = twins })
+    t.eq(totals.iron.count, 60, "the double chest once, the look-alike and the single too")
+    t.eq(blocks, 3)
+    t.eq(twins.right, "left", "the probe found the second half")
+    t.eq(twins.other, false, "a chest that only looks the same is its own")
+    t.eq(double.slots[1].count, 20, "the probe put its item back")
+    t.eq(chests.other.slots[1].count, 20)
+    t.eq(chests.other.slots[2], nil)
+    local right = nil
+    for _, entry in ipairs(inventories) do
+      if entry.handle == "right" then
+        right = entry
+      end
+    end
+    t.eq(right.twin_of, "left")
+    -- Sorting and requests use one half only.
+    local sorting = import("logistics_sorting")
+    chests.out = { size = 2, slots = {} }
+    local logistics = import("logistics")
+    local config = logistics.normalise_node({})
+    logistics.set_storage(config, "out", "output")
+    totals, blocks, _, inventories = sources.read_all({ inventory }, function(handle)
+      return logistics.role_of(config, handle)
+    end, { twins = twins })
+    t.eq(totals.iron.count, 60, "still counted once with an output around")
+    local result = sorting.request(inventories, "iron", 50, "out")
+    t.eq(result.moved, 50)
+    local left_over = (double.slots[1] and double.slots[1].count or 0)
+      + (chests.other.slots[1] and chests.other.slots[1].count or 0)
+      + (chests.single.slots[1] and chests.single.slots[1].count or 0)
+    t.eq(left_over, 10, "60 real items, 50 taken")
   end)
 end
