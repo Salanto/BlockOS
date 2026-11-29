@@ -26,6 +26,20 @@ function logistics_tool.describe_fill(row)
   return row.used .. "/" .. row.size .. " slots"
 end
 
+--- A list line: the name filling the screen's width, the number lined up at the right,
+-- an optional short note after it.
+-- @tparam string name
+-- @tparam string|number number
+-- @tparam[opt] string note
+-- @treturn string
+function logistics_tool.columns(name, number, note)
+  local width = ui.size() - 4 -- the row's pointer, and the scroll arrow
+  local note_width = note and (#note + 1) or 0
+  local name_width = math.max(8, width - 8 - note_width)
+  return string.format("%-" .. name_width .. "s %7s%s", ui.fit(tostring(name), name_width),
+    tostring(number), note and (" " .. note) or "")
+end
+
 --- A label for an inventory from what it holds: its main item (most of what is inside),
 -- else the mod everything comes from ("create items"), else nothing.
 -- @tparam table info From the inspect op: { items = { { item, label, count } }, total }.
@@ -200,8 +214,9 @@ function logistics_tool.run(connection)
     end,
     describe = function(row)
       local target = row.refill_to and (" to " .. row.refill_to) or ""
-      return string.format("%-18s %6d/%d%s %s", row.label, row.count, row.limit, target,
-        row.is_low and "LOW" or "")
+      return logistics_tool.columns(logistics.display_name(row.label, row.item),
+        row.count .. "/" .. row.limit, (target ~= "" and (target:sub(2) .. " ") or "")
+        .. (row.is_low and "LOW" or ""))
     end,
     role = function(row) return row.is_low and "error" or nil end,
     hints = { { "e", "Limit" }, { "f", "Refill to" }, { "d", "Unwatch" } },
@@ -233,12 +248,16 @@ function logistics_tool.run(connection)
     title = "Catalog",
     rowless = { W = true },
     searchable = true,
-    search_text = function(row) return row.label .. " " .. row.item end,
+    search_text = function(row)
+      return logistics.display_name(row.label, row.item) .. " " .. row.label .. " " .. row.item
+    end,
     load = function() return connection.call("catalog") end,
     describe = function(row)
-      return string.format("%-20s %7d %s", row.label, row.count, row.is_watched and "watched" or "")
+      -- "*" marks watched items (the legend is in the keys list, ?).
+      return logistics_tool.columns(logistics.display_name(row.label, row.item), row.count,
+        row.is_watched and "*" or " ")
     end,
-    hints = { { "w", "Watch" }, { "W", "Watch all" }, { "g", "Get" } },
+    hints = { { "g", "Get" }, { "w", "Watch (*)" }, { "W", "Watch all" } },
     keys = {
       -- Like `logistics get`: what is in stock now, the rest made after a yes.
       g = function(row)
@@ -651,7 +670,8 @@ function logistics_tool.run(connection)
         return string.format("%-8s %-18s %d/%d %s", row.state, ui.fit(row.item, 18),
           row.made or 0, row.count or 0, row.note or "")
       end
-      return string.format("%-20s %7d  on %s", ui.fit(row.label, 20), row.count, row.node)
+      return logistics_tool.columns(logistics.display_name(row.label, row.item), row.count,
+        "on " .. tostring(row.node))
     end,
     role = function(row)
       if row.is_job and row.state == "failed" then

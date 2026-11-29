@@ -330,6 +330,36 @@ function logistics.set_storage(config, handle, role, label, pos)
   return true
 end
 
+-- Short words left lower case inside a name made from an item id ("Block of Black Dye").
+local SMALL_WORDS = { ["of"] = true, ["the"] = true, ["and"] = true, ["a"] = true,
+  ["an"] = true, ["in"] = true, ["on"] = true, ["to"] = true, ["with"] = true }
+
+--- A readable name for an item. Some mods' items come back from CC as their translation
+-- key ("block.sf5_things.block_of_black_dye") when the server has no translation: then the
+-- name is made from the item id instead ("Block of Black Dye").
+-- @tparam[opt] string display_name What the inventory said.
+-- @tparam[opt] string item The item id or key ("mod:name" or "mod:name@nbt").
+-- @treturn string
+function logistics.display_name(display_name, item)
+  local is_key = type(display_name) == "string"
+    and display_name:match("^%l+%.[%w_]+%.[%w_%.]+$") ~= nil and not display_name:find(" ")
+  if type(display_name) == "string" and display_name ~= "" and not is_key then
+    return display_name
+  end
+  local path = tostring(item or display_name or "?")
+  path = path:gsub("@.*$", ""):gsub("#.*$", "")
+  path = path:match(":(.+)$") or path:match("%.([%w_]+)$") or path
+  local words = {}
+  for word in path:gmatch("[^_/%.]+") do
+    if #words > 0 and SMALL_WORDS[word] then
+      words[#words + 1] = word
+    else
+      words[#words + 1] = word:sub(1, 1):upper() .. word:sub(2)
+    end
+  end
+  return #words > 0 and table.concat(words, " ") or path
+end
+
 --- Most entries a chest filter may have.
 logistics.MAX_FILTER = 16
 

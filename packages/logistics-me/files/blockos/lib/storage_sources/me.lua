@@ -62,7 +62,8 @@ local function stack_of(entry)
     return nil
   end
   local nbt = type(entry.nbt) == "string" and entry.nbt ~= "" and entry.nbt or nil
-  return { name = entry.name, count = count, nbt = nbt, label = entry.displayName }
+  return { name = entry.name, count = count, nbt = nbt,
+    label = logistics.display_name(entry.displayName, entry.name) }
 end
 
 local function items_of(name)

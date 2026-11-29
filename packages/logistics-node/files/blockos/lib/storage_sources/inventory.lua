@@ -84,7 +84,7 @@ end
 -- What tells a variant apart, for its label: its first enchantment, wear, or else the
 -- start of its NBT hash ("Enchanted Book (Mending)", "Iron Pickaxe (damaged)").
 local function variant_label(detail, stack)
-  local name = detail and detail.displayName or stack.name
+  local name = logistics.display_name(detail and detail.displayName, stack.name)
   if not stack.nbt then
     return name
   end

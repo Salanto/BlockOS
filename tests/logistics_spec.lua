@@ -169,4 +169,13 @@ return function(t)
     t.ok(not logistics.check_name(string.rep("a", logistics.MAX_NAME_LENGTH + 1)), "too long")
     t.eq(#("logistics-" .. string.rep("a", logistics.MAX_NAME_LENGTH)), 32)
   end)
+  t.it("item names: translation keys become names made from the item id", function()
+    local logistics = t.fresh_import()("logistics")
+    t.eq(logistics.display_name("block.sf5_things.block_of_black_dye",
+      "sf5_things:block_of_black_dye"), "Block of Black Dye")
+    t.eq(logistics.display_name("item.mod.thing", nil), "Thing", "from the key alone")
+    t.eq(logistics.display_name("White Dye", "minecraft:white_dye"), "White Dye", "kept")
+    t.eq(logistics.display_name(nil, "create:andesite_alloy@abc"), "Andesite Alloy")
+    t.eq(logistics.display_name("", "minecraft:oak_log"), "Oak Log")
+  end)
 end
