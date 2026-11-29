@@ -245,13 +245,14 @@ return function(t)
     local hub_module = import("logistics_hub")
     local now = 0
     hub_module.env.clock = function() return now end
-    local saved = { saved_at = os.epoch("utc"), nodes = {
+    -- Saved two minutes ago: logi01 was down that long.
+    local saved = { saved_at = os.epoch("utc") - 120000, nodes = {
       farm = { id = 9, age = 5, report = { totals = {}, blocks = {}, poll_seconds = 10 } },
     } }
     local hub = hub_module.new({ config = {}, save = function() return true end })
     hub.restore_nodes(saved, function(id) return { id = id } end)
     t.ok(hub.is_warming())
-    t.eq(hub.list_nodes()[1].is_stale, true, "stale until it reports")
+    t.eq(hub.list_nodes()[1].is_stale, true, "silent for two minutes: stale until it reports")
     now = hub_module.WARMUP_SECONDS + 1
     t.ok(not hub.is_warming(), "levels go on without it")
   end)

@@ -329,9 +329,9 @@ function logistics_hub.new(options)
     return { saved_at = os.epoch("utc"), nodes = saved }
   end
 
-  --- Take back saved nodes at start. They count as stale (their items still count in
-  -- the levels, routing skips them) until they report again, and the levels wait for
-  -- them (is_warming).
+  --- Take back saved nodes at start. Each keeps its age plus the time the hub was down,
+  -- so one that is quiet for long is stale (its items still count in the levels, routing
+  -- skips it) until it reports again; the levels wait for all of them (is_warming).
   -- @tparam table saved From snapshot_nodes.
   -- @tparam function make_proxy function(computer id) -> proxy
   function hub.restore_nodes(saved, make_proxy)
