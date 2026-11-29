@@ -575,8 +575,9 @@ local function show_recipe(recipe)
   for index, step in ipairs(recipe.steps) do
     ui.print(string.format("%2d %s", index, recipes.describe_step(step)))
   end
-  if not recipe.is_ready then
-    ui.print("Not ready: a recipe needs at least one wait step.", "warn")
+  local reason = recipes.not_ready_reason and recipes.not_ready_reason(recipe)
+  if reason then
+    ui.print("Not ready: " .. reason .. ".", "warn")
   end
 end
 
@@ -603,16 +604,20 @@ local function teach(crafter, item)
   local function draw(seen)
     ui.clear()
     ui.title("Teaching " .. item)
-    ui.print("Put the ingredients into the machines (" .. #machines .. ") and let them", "dim")
-    ui.print("work. When the result is in a machine, press Enter. q cancels.", "dim")
+    ui.print("Put one batch into the machines (" .. #machines .. ") and let them work", "dim")
+    ui.print("until they are done. Then press Enter. q cancels.", "dim")
     for block, items in pairs(seen.supplies) do
       for ingredient, count in pairs(items) do
         ui.status(count .. " x " .. ingredient .. " -> " .. block, "text")
       end
     end
     if seen.result then
-      ui.status(string.format("%d x %s appeared in %s after %ds", seen.result.count, item,
+      ui.status(string.format("%d x %s in %s after %ds", seen.result.count, item,
         seen.result.block, math.floor(seen.result.seconds)), "ok")
+      -- A machine that makes one item at a time is not done at the first one.
+      local quiet = math.floor(os.clock() - (seen.changed_at or os.clock()))
+      ui.print(quiet < 5 and "Still coming..." or ("Nothing new for " .. quiet .. " s: "
+        .. "press Enter if the machines are done."), quiet < 5 and "dim" or "ok")
     end
   end
   -- Whatever ends this loop (Ctrl+T, a logout, an error), teaching must stop too, or
@@ -1006,46 +1011,88 @@ local function teach_cell(crafter, name)
   if not def or def.producer then
     return fail("No cell called " .. tostring(name) .. " (producers: logistics cell makes).")
   end
-  local node = import("services").get("logistics.node")
-  ui.print("Put one set of ingredients into " .. def.inbox .. ", then press Enter.")
-  read()
-  local inputs = node.contents(def.inbox) or {}
-  if next(inputs) == nil then
-    return fail("The inbox " .. def.inbox .. " is empty.")
+  -- The cell pauses while it is watched (its runner would empty the outbox).
+  local started, start_error = crafter.cell_teach_start(name)
+  if not started then
+    return fail(start_error)
   end
-  ui.print("Waiting for the result in " .. def.outbox .. " (hold Ctrl+T to stop)...", "dim")
-  local started, seen, same = os.clock(), nil, 0
-  while same < 3 do
-    sleep(1)
-    local out = node.contents(def.outbox) or {}
-    local text = textutils.serialise(out)
-    if next(out) ~= nil and text == seen then
-      same = same + 1
-    else
-      same = 0
+  local function list(items)
+    local parts = {}
+    for item, count in pairs(items) do
+      parts[#parts + 1] = count .. " x " .. item
     end
-    seen = text
-    if os.clock() - started > 600 then
-      return fail("Nothing came out within 10 minutes.")
-    end
+    table.sort(parts)
+    return #parts > 0 and table.concat(parts, ", ") or "-"
   end
-  local out = textutils.unserialise(seen)
-  local item, makes = nil, 0
-  for each, count in pairs(out) do
-    if count > makes then
-      item, makes = each, count
+  local function draw(seen)
+    ui.clear()
+    ui.title("Teaching the cell " .. name)
+    ui.print("Put one set of ingredients into " .. def.inbox .. ". The result is", "dim")
+    ui.print("watched in " .. def.outbox .. " until the cell is done. q cancels.", "dim")
+    ui.field("In", list(seen.inputs), nil, 4)
+    ui.field("Out", list(seen.outputs), nil, 4)
+    if seen.last_out_at then
+      ui.print("Waiting for more... (Enter: it is done)", "dim")
     end
   end
-  local took = os.clock() - started
-  node.retrieve(def.outbox)
-  local recipe = { item = item, makes = makes, cell = name, inputs = inputs,
-    timeout = math.max(10, math.ceil(took * 3)) }
-  local saved, err = crafter.set_recipe(recipe)
-  if not saved then
+  local finished, outcome = pcall(function()
+    local timer = os.startTimer(0.5)
+    while true do
+      local seen = crafter.cell_teach_poll()
+      draw(seen)
+      if seen.is_done then
+        return "done"
+      end
+      local event, value = import("events").pull()
+      if event == "timer" and value == timer then
+        timer = os.startTimer(0.5)
+      elseif event == "key" and value == keys.enter and seen.last_out_at then
+        return "done"
+      elseif event == "char" and value == "q" then
+        return "cancel"
+      end
+    end
+  end)
+  if not finished or outcome ~= "done" then
+    crafter.cell_teach_cancel()
+    if not finished then
+      error(outcome, 0)
+    end
+    return ui.print("Cancelled; nothing was saved.", "dim")
+  end
+  local recipe, err = crafter.cell_teach_finish()
+  if not recipe then
     return fail(err)
   end
-  ui.print(string.format("Learned: %d %s in %s (about %d s).", makes, item, name,
-    math.floor(took)), "ok")
+  -- Show what was seen and let the player put it right before it is saved.
+  ui.print(string.format("Seen: %s -> %d x %s (about %d s).", list(recipe.inputs), recipe.makes,
+    recipe.item, math.floor(recipe.timeout / 3)), "ok")
+  local inputs = {}
+  for item in pairs(recipe.inputs) do
+    inputs[#inputs + 1] = item
+  end
+  table.sort(inputs)
+  local fields = { { label = "Makes: ", default = tostring(recipe.makes) } }
+  for _, item in ipairs(inputs) do
+    fields[#fields + 1] = { label = ui.fit(item, 20) .. ": ",
+      default = tostring(recipe.inputs[item]) }
+  end
+  local answers = ui.form("Check the recipe for " .. recipe.item, fields)
+  if not answers then
+    return ui.print("Not saved.", "dim")
+  end
+  recipe.makes = tonumber(answers[1]) or recipe.makes
+  for index, item in ipairs(inputs) do
+    local count = tonumber(answers[index + 1]) or recipe.inputs[item]
+    -- 0 drops an input that only happened to be in the inbox.
+    recipe.inputs[item] = count >= 1 and count or nil
+  end
+  local saved, save_error = crafter.set_recipe(recipe)
+  if not saved then
+    return fail(save_error)
+  end
+  ui.print(string.format("Learned: %s -> %d x %s in %s.", list(saved.inputs), saved.makes,
+    saved.item, name), "ok")
   -- Recipe families: one colour taught, the other fifteen offered.
   local cells_module = crafter_lib("logistics_cells")
   local colour = cells_module.colour_of(recipe)

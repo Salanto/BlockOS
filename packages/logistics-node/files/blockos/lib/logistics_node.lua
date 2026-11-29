@@ -212,6 +212,9 @@ function logistics_node.new(options)
     local totals, blocks, failures, inventories = logistics_sources.read_all(sources, role_of,
       { twins = node.twins, exclusive = node.lock.exclusive })
     node.inventories, node.totals, node.sources_read = inventories, totals, blocks
+    -- Finished reads: whoever needs counts taken after a moment waits for two more (one
+    -- may have been under way already).
+    node.reads = (node.reads or 0) + 1
     -- Chest rules: which items a chest takes, and hold chests.
     for _, inventory in ipairs(inventories) do
       local entry = config.storages[inventory.handle]

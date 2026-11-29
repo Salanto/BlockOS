@@ -127,6 +127,14 @@ function logistics_me.new(options)
       job.note = "waiting for a free crafting CPU"
       return
     end
+    -- Two batches of one item would both see the same rise in stock (the bridge follows
+    -- crafts by item, not by job): one at a time.
+    for _, other in ipairs(jobs) do
+      if other ~= job and other.item == job.item and other.me_run then
+        job.note = "waiting for the other batch of this item"
+        return
+      end
+    end
     local want = job.count - job.made
     local base = node.stored(job.item)
     local ok, started, err = pcall(found.craftItem, { name = job.item, count = want })
@@ -142,11 +150,18 @@ function logistics_me.new(options)
     end
   end
 
-  -- The job stopped crafting: count what came in (the next round's stock, so the
-  -- results have been counted), then done, or start again for the rest.
+  -- The job stopped crafting: count what came in, then done, or start again for the rest.
+  -- The node's stock only changes when it reads its storage (every poll_seconds), so the
+  -- count waits for two reads that ended after the stop; a node without the counter
+  -- (tests, older nodes) is read on the next round of the crafter.
   local function settle(job, run)
     if not run.stopped_at then
       run.stopped_at = clock()
+      run.reads_at_stop = node.reads
+      return
+    end
+    if run.reads_at_stop and (node.reads or 0) < run.reads_at_stop + 2 then
+      job.note = "counting what the ME system made"
       return
     end
     local made = math.max(0, math.min(run.want, node.stored(job.item) - run.base))

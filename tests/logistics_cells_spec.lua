@@ -276,6 +276,45 @@ return function(t)
     t.eq(crafter.cells.smelt, nil)
   end)
 
+  t.it("teaching a cell pauses it and waits until a slow cell is done", function()
+    local world = new_node({ [RAW] = 10 })
+    local crafter = t.fresh_import()("logistics_crafter").new({
+      node = world.node,
+      recipes = {},
+      cells = {},
+      save = function() return true end,
+      clock = function() return world.now end,
+    })
+    assert(crafter.set_cell("smelt", { kind = "@smelt", inbox = "in", outbox = "out" }))
+    assert(crafter.set_recipe({ item = INGOT, cell = "smelt", inputs = { [RAW] = 1 } }))
+    t.ok(crafter.cell_teach_start("smelt"))
+    t.eq(crafter.free()[INGOT], nil, "nothing offered while it is taught")
+    world.inbox[RAW] = 4 -- the player's set
+    crafter.cell_teach_poll()
+    -- One ingot every 10 s; the crafter's rounds go on meanwhile.
+    for _ = 1, 4 do
+      for _ = 1, 10 do
+        world.now = world.now + 1
+        crafter.tick()
+      end
+      world.work()
+      t.ok(not crafter.cell_teach_poll().is_done, "not done while ingots keep coming")
+    end
+    t.eq(world.outbox[INGOT], 4, "the runner left the outbox alone")
+    world.now = world.now + 19
+    t.ok(not crafter.cell_teach_poll().is_done, "twice the gap between ingots is not over")
+    world.now = world.now + 2
+    t.ok(crafter.cell_teach_poll().is_done)
+    local recipe = assert(crafter.cell_teach_finish())
+    t.eq(recipe.item, INGOT)
+    t.eq(recipe.makes, 4, "the whole set, not the first ingot")
+    t.eq(recipe.inputs[RAW], 4)
+    t.eq(recipe.cell, "smelt")
+    t.eq(world.outbox[INGOT], nil, "the outbox went into storage")
+    t.ok(crafter.free()[INGOT], "offered again afterwards")
+    t.ok(not crafter.cell_teach_start("nope"))
+  end)
+
   t.it("library recipes become recipes of a cell of their kind; taught ones win", function()
     local world = new_node({ [RAW] = 10 })
     local crafter = t.fresh_import()("logistics_crafter").new({

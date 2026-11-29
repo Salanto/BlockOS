@@ -86,13 +86,19 @@ function logistics_recipes.clean(recipe)
     return logistics_recipes.clean_cell(recipe)
   end
   local steps = {}
-  local has_wait = false
+  -- Ready = a wait, then a retrieve: what comes out is only counted when it is retrieved,
+  -- so a recipe that never retrieves would craft on and on.
+  local has_wait, retrieves_after_wait = false, false
   for index, step in ipairs(recipe.steps or {}) do
     local clean, err = logistics_recipes.clean_step(step)
     if not clean then
       return nil, "step " .. index .. ": " .. err
     end
-    has_wait = has_wait or clean.kind == "wait"
+    if clean.kind == "wait" then
+      has_wait, retrieves_after_wait = true, false
+    elseif clean.kind == "retrieve" and has_wait then
+      retrieves_after_wait = true
+    end
     steps[#steps + 1] = clean
   end
   if #steps > logistics_recipes.MAX_STEPS then
@@ -112,8 +118,27 @@ function logistics_recipes.clean(recipe)
       math.floor(tonumber(recipe.retries) or logistics_recipes.DEFAULT_RETRIES)),
     scrap = scrap,
     steps = steps,
-    is_ready = has_wait and #steps > 0 or nil,
+    is_ready = retrieves_after_wait or nil,
   }
+end
+
+--- What keeps a recipe from running, in words (nil when it is ready).
+-- @tparam table recipe a cleaned recipe
+-- @treturn string|nil
+function logistics_recipes.not_ready_reason(recipe)
+  if recipe.is_ready then
+    return nil
+  end
+  local last_wait = nil
+  for index, step in ipairs(recipe.steps or {}) do
+    if step.kind == "wait" then
+      last_wait = index
+    end
+  end
+  if not last_wait then
+    return "add a wait step: what the machine makes and where it shows up"
+  end
+  return "add a retrieve step after the wait: results only count once they are taken out"
 end
 
 --- A cell recipe (logistics_cells): what one run puts into the cell and what comes out;

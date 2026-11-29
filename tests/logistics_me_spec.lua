@@ -132,6 +132,42 @@ return function(t)
     t.eq(job.made, 8)
   end)
 
+  t.it("@me counts only after the node read its storage again; one batch per item", function()
+    local import, world = setup()
+    local logistics_me = import("logistics_me")
+    logistics_me.env.find = function() return world.bridge end
+    local finished = {}
+    -- The node's counts change only when it reads (node.reads goes up).
+    local seen = {}
+    local node = { reads = 0, stored = function(item) return seen[item] or 0 end }
+    local runner = logistics_me.new({ node = node, clock = function() return 0 end,
+      note = function() end, finish = function(job, state)
+        finished[#finished + 1] = { job = job, state = state }
+      end })
+    local first = { item = GEAR, count = 8, made = 0, state = "queued", runs = {} }
+    local second = { item = GEAR, count = 4, made = 0, state = "queued", runs = {} }
+    local jobs = { first, second }
+    runner.tick(first, jobs)
+    runner.tick(second, jobs)
+    t.eq(#world.bridge.started, 1, "the second batch of the item waits")
+    t.ok(second.note:find("other batch"), tostring(second.note))
+    world.bridge.crafting[GEAR] = nil
+    world.stock[GEAR] = 8
+    runner.tick(first, jobs) -- it stopped
+    runner.tick(first, jobs)
+    runner.tick(first, jobs)
+    t.eq(#finished, 0, "the stock was not read again yet: no second craftItem, no count")
+    t.eq(#world.bridge.started, 1)
+    node.reads = 1
+    seen[GEAR] = 8
+    runner.tick(first, jobs)
+    t.eq(#finished, 0, "a read that may have begun before the stop is not enough")
+    node.reads = 2
+    runner.tick(first, jobs)
+    t.eq(finished[1].state, "done")
+    t.eq(first.made, 8)
+  end)
+
   t.it("a start the ME system refuses is tried again, then given up", function()
     local import, world = setup()
     local logistics_me = import("logistics_me")

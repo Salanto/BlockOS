@@ -394,7 +394,8 @@ function logistics_crafter.new(options)
     local me_free = crafter.me and crafter.me.free(me_jobs()) or 0
     for item, recipe in pairs(recipes) do
       local def = recipe.cell and cell_defs[recipe.cell]
-      if recipe.is_ready and def then
+      -- A cell being taught offers nothing (its recipes match no branch below).
+      if recipe.is_ready and def and not crafter.is_cell_taught(recipe.cell) then
         local runs = math.min(logistics_crafter.MAX_FREE_RUNS,
           crafter.cell_runner.free(recipe.cell, def, item, cell_jobs(recipe.cell), recipes))
         if runs > 0 then
@@ -803,7 +804,7 @@ function logistics_crafter.new(options)
     crafter.rounds = (crafter.rounds or 0) + 1
     for index = 1, #names do
       local name = names[(first + index - 1) % #names + 1]
-      if budget > 0 then
+      if budget > 0 and not crafter.is_cell_taught(name) then
         crafter.cell_runner.tick(name, cell_defs[name], cell_jobs(name), recipes)
       end
     end
@@ -843,7 +844,8 @@ function logistics_crafter.new(options)
   end
 
   --- Look at the machines once; returns what was seen so far.
-  -- @treturn table { supplies = { [block] = { [item] = count } }, order, result? }
+  -- @treturn table { supplies = { [block] = { [item] = count } }, order, result?,
+  --   changed_at? (clock of the last change: the teaching screen says how long it is quiet) }
   function crafter.teach_poll()
     local teaching = crafter.teaching
     if not teaching then
@@ -853,15 +855,25 @@ function logistics_crafter.new(options)
       for item, count in pairs(node.contents(block) or {}) do
         local added = count - (before[item] or 0)
         if added > 0 and logistics.item_matches(item, teaching.item) then
-          if not teaching.result then
+          -- Machines often finish one item at a time (a furnace: 1, 2, ... 8 ingots): keep
+          -- the most seen, and the time of the last one for the timeout.
+          local result = teaching.result
+          if not result then
             teaching.result = { block = block, count = added,
               seconds = clock() - teaching.started }
+            teaching.changed_at = clock()
+          elseif result.block == block and added > result.count then
+            result.count, result.seconds = added, clock() - teaching.started
+            teaching.changed_at = clock()
           end
         elseif added > 0 then
           local seen = teaching.supplies[block] or {}
           if not seen[item] then
             -- The order the player put things in (a furnace wants its input first).
             teaching.order[#teaching.order + 1] = { block = block, item = item }
+          end
+          if added > (seen[item] or 0) then
+            teaching.changed_at = clock()
           end
           seen[item] = math.max(seen[item] or 0, added)
           teaching.supplies[block] = seen
@@ -894,6 +906,126 @@ function logistics_crafter.new(options)
 
   function crafter.teach_cancel()
     crafter.teaching = nil
+    return true
+  end
+
+  ---------------------------------------------------------------------------
+  -- Teaching a cell: watch one set go through it
+  ---------------------------------------------------------------------------
+
+  -- The cell runner leaves a cell alone while it is taught (it would empty the outbox
+  -- and feed the inbox), and nothing is offered for it.
+  local function cell_teaching(name)
+    local teaching = crafter.cell_teaching
+    if teaching and clock() - teaching.started > logistics_crafter.TEACH_SECONDS then
+      note("warn", "teaching the cell %s ran out of time", teaching.name)
+      crafter.cell_teaching = nil
+      teaching = nil
+    end
+    return teaching ~= nil and (name == nil or teaching.name == name)
+  end
+  crafter.is_cell_taught = cell_teaching
+
+  --- Start watching a cell's inbox and outbox. Its runs pause meanwhile.
+  -- @tparam string name
+  -- @treturn[1] table the cell's definition
+  -- @treturn[2] nil
+  -- @treturn[2] string why not
+  function crafter.cell_teach_start(name)
+    local def = cell_defs[name or ""]
+    if not def or def.producer then
+      return nil, "no cell called " .. tostring(name)
+    end
+    local state = crafter.cell_runner.state[name]
+    if state and #state.inside > 0 then
+      return nil, "the cell " .. name .. " is working: wait until it is done, or cancel its jobs"
+    end
+    crafter.cell_teaching = { name = name, started = clock(), inputs = {}, outputs = {},
+      last_in = node.contents(def.inbox) or {}, last_out = node.contents(def.outbox) or {},
+      gap = 0 }
+    return def
+  end
+
+  -- What was added to a chest since the last look: [item] = count.
+  local function added_since(before, now)
+    local added = {}
+    for item, count in pairs(now) do
+      local more = count - (before[item] or 0)
+      if more > 0 then
+        added[item] = more
+      end
+    end
+    return added
+  end
+
+  --- Look at the cell once. Items put into the inbox are inputs (counted as they arrive,
+  -- so a funnel that pulls them on at once still counts); items arriving in the outbox
+  -- are the result.
+  -- @treturn table { inputs, outputs, first_in?, last_out_at?, changed_at?, gap, is_done }
+  --   is_done: something came out and nothing new for twice the longest wait between
+  --   outputs (at least 5 s), so a slow machine is not cut short.
+  function crafter.cell_teach_poll()
+    local teaching = crafter.cell_teaching
+    if not teaching then
+      return nil, "not teaching a cell"
+    end
+    local def = cell_defs[teaching.name]
+    local now = clock()
+    local inbox = node.contents(def.inbox) or {}
+    local outbox = node.contents(def.outbox) or {}
+    for item, count in pairs(added_since(teaching.last_in, inbox)) do
+      teaching.inputs[item] = (teaching.inputs[item] or 0) + count
+      teaching.first_in = teaching.first_in or now
+      teaching.changed_at = now
+    end
+    local out = added_since(teaching.last_out, outbox)
+    if next(out) then
+      teaching.gap = math.max(teaching.gap, now - (teaching.last_out_at or teaching.first_in
+        or teaching.started))
+      teaching.last_out_at, teaching.changed_at = now, now
+      for item, count in pairs(out) do
+        teaching.outputs[item] = (teaching.outputs[item] or 0) + count
+      end
+    end
+    teaching.last_in, teaching.last_out = inbox, outbox
+    local quiet = now - (teaching.changed_at or now)
+    teaching.is_done = teaching.last_out_at ~= nil
+      and quiet >= math.max(5, 2 * teaching.gap)
+    return teaching
+  end
+
+  --- Stop watching: the recipe it learned (not saved yet: the player checks it first).
+  -- The outbox is emptied into storage.
+  -- @treturn[1] table recipe { item, makes, cell, inputs, timeout }
+  -- @treturn[2] nil
+  -- @treturn[2] string why not
+  function crafter.cell_teach_finish()
+    local teaching = crafter.cell_teach_poll()
+    crafter.cell_teaching = nil
+    if not teaching then
+      return nil, "not teaching a cell"
+    end
+    if next(teaching.inputs) == nil then
+      return nil, "nothing was put into the inbox " .. cell_defs[teaching.name].inbox
+    end
+    -- The result is what came out most of (byproducts simply go to storage).
+    local item, makes = nil, 0
+    for each, count in pairs(teaching.outputs) do
+      if count > makes or (count == makes and item and each < item) then
+        item, makes = each, count
+      end
+    end
+    if not item then
+      return nil, "nothing came out of the outbox " .. cell_defs[teaching.name].outbox
+    end
+    node.retrieve(cell_defs[teaching.name].outbox)
+    local took = (teaching.last_out_at or clock()) - (teaching.first_in or teaching.started)
+    return { item = item, makes = makes, cell = teaching.name, inputs = teaching.inputs,
+      timeout = math.max(10, math.ceil(took * 3)) }
+  end
+
+  function crafter.cell_teach_cancel()
+    crafter.cell_teaching = nil
     return true
   end
 

@@ -41,6 +41,15 @@ return function(t)
     t.ok(not recipes.clean({ item = "not an id" }))
     t.ok(not recipes.clean({ item = BRASS, steps = { { kind = "melt" } } }))
     t.ok(not recipes.clean(recipes.new(BRASS)).is_ready, "no wait step yet")
+    -- Without a retrieve after the last wait nothing would ever be counted.
+    local no_retrieve = { item = BRASS, steps = { BRASS_RECIPE.steps[1], BRASS_RECIPE.steps[3] } }
+    local half = assert(recipes.clean(no_retrieve))
+    t.ok(not half.is_ready, "a wait without a retrieve after it is not ready")
+    t.ok(recipes.not_ready_reason(half):find("retrieve"), recipes.not_ready_reason(half))
+    local retrieve_first = { item = BRASS, steps = { BRASS_RECIPE.steps[4], BRASS_RECIPE.steps[1],
+      BRASS_RECIPE.steps[3] } }
+    t.ok(not assert(recipes.clean(retrieve_first)).is_ready, "the retrieve must follow the wait")
+    t.eq(recipes.not_ready_reason(recipe), nil)
     local timeout = recipes.clean_step({ kind = "wait", item = BRASS, count = 1, at = "b",
       timeout = 1 }).timeout
     t.eq(timeout, recipes.MIN_TIMEOUT)
@@ -230,6 +239,26 @@ return function(t)
     t.eq(#recipe.steps, 4, "two supplies, a wait and a retrieve")
     t.eq(recipe.steps[3].at, "depot")
     t.ok(crafter.recipe("create:andesite_alloy"), "saved")
+  end)
+
+  t.it("teaching a machine that finishes one item at a time learns the whole batch", function()
+    local world = new_world({})
+    local crafter = new_crafter(world)
+    t.ok(crafter.teach_start(BRASS))
+    world.machines.basin = { [COPPER] = 4, [ZINC] = 4 }
+    crafter.teach_poll()
+    for made = 1, 4 do
+      world.now = made * 10
+      world.machines.basin = { [COPPER] = 4 - made, [ZINC] = 4 - made, [BRASS] = made }
+      crafter.teach_poll()
+    end
+    world.now = 60
+    local seen = crafter.teach_poll()
+    t.eq(seen.changed_at, 40, "quiet since the last brass")
+    local recipe = assert(crafter.teach_finish())
+    t.eq(recipe.makes, 4, "all four, not the first one")
+    t.eq(recipe.steps[3].count, 4)
+    t.eq(recipe.steps[3].timeout, 120, "three times until the last one")
   end)
 
   -- A hub with one crafting node whose report lists a brass recipe.
