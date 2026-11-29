@@ -120,6 +120,12 @@ config.define("blockos.autologin", {
   type = "string",
 })
 
+config.define("blockos.kiosk", {
+  description = "Kiosk: the automatic login (blockos autologin, or a domain autologin) runs "
+    .. "only this command, started again when it exits; hold Ctrl+T to log out.",
+  type = "string",
+})
+
 config.define("blockos.motd", {
   description = "Message of the day, shown on the login screen.",
   type = "string",

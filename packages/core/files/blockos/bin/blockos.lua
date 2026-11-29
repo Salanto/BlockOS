@@ -20,6 +20,7 @@ local function print_usage()
   print("  blockos rollback")
   print("  blockos cleanup")
   print("  blockos autologin <user> | off")
+  print("  blockos kiosk <command...> | off   (the automatic login runs only that)")
   print("  blockos motd <message...> | off")
   print("  blockos version")
 end
@@ -236,6 +237,27 @@ local function set_autologin(name)
   ui.print(name .. " is logged in automatically at boot.", "ok")
 end
 
+-- blockos kiosk <command...>|off: the automatic login runs only this command.
+local function set_kiosk(words)
+  if not words[2] then
+    return print_usage()
+  end
+  if not is_admin() then
+    return
+  end
+  if words[2] == "off" then
+    blockos.config.set("blockos.kiosk", nil)
+    return ui.print("Kiosk mode off.", "ok")
+  end
+  local command = table.concat(words, " ", 2)
+  blockos.config.set("blockos.kiosk", command)
+  ui.print("Kiosk: the automatic login runs '" .. command .. "' and nothing else.", "ok")
+  ui.print("It needs an automatic login: blockos autologin <user>, or a domain autologin.",
+    "dim")
+  ui.print("Hold Ctrl+T in it to get to the login screen (it comes back after a minute).",
+    "dim")
+end
+
 -- blockos motd <message...>|off: a message on the login screen.
 local function set_motd(words)
   if #words == 0 then
@@ -276,6 +298,8 @@ elseif command == "cleanup" then
   clean_up()
 elseif command == "autologin" then
   set_autologin(args[2])
+elseif command == "kiosk" then
+  set_kiosk(args)
 elseif command == "motd" then
   set_motd({ table.unpack(args, 2) })
 elseif command == "rollback" then

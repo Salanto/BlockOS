@@ -249,4 +249,29 @@ return function(t)
     sound.env.peripheral = t.fake_peripherals({})
     t.ok(not sound.play({ kind = "note", value = "bell" }), "no speaker, no sound")
   end)
+  t.it("kiosk: the app starts again when it exits; Ctrl+T ends the kiosk", function()
+    local session = t.fresh_import()("session")
+    local runs = {}
+    local fake_shell = {
+      run = function(command)
+        runs[#runs + 1] = command
+        if #runs == 2 then
+          os.queueEvent("terminate") -- someone holds Ctrl+T in the second run
+          while true do
+            os.pullEventRaw()
+          end
+        end
+      end,
+    }
+    t.with_input(function()
+      session.kiosk_shell(fake_shell, "logistics")()
+    end, {})
+    t.eq(#runs, 2, "started again after it exited, then Ctrl+T ended it")
+    t.eq(runs[1], "logistics")
+    settings.set("blockos.kiosk", "  ")
+    t.eq(session.kiosk_command(), nil, "blank is no kiosk")
+    settings.set("blockos.kiosk", "logistics")
+    t.eq(session.kiosk_command(), "logistics")
+    settings.unset("blockos.kiosk")
+  end)
 end

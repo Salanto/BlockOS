@@ -465,6 +465,12 @@ password is stored anywhere, the session renews itself, and `domain computer aut
 <computer> off`, disabling the user or removing the computer stops it at once. Local accounts
 still work the old way (`blockos autologin <user>`).
 
+**Kiosk mode.** `blockos kiosk logistics` (or the setting `blockos.kiosk` in a computer role)
+makes the automatic login run only that app, full screen, started again whenever it exits.
+Hold Ctrl+T to get to the login screen: whoever logs in by hand gets the normal shell, and
+after a minute without input the computer goes back to its kiosk. Combined with a domain
+autologin this is a terminal anyone can walk up to. `blockos kiosk off` ends it.
+
 **Access points (a terminal's chests).** A computer far from storage, with an input and an
 output chest next to it: install `logistics-node` there and put the two chests and a port
 on its own chest cable; the port's second modem goes on logi01's main cable. With no storage

@@ -348,25 +348,107 @@ function session.provider_autologin()
   end
 end
 
+--- How long the login screen waits for input before a kiosk computer logs in by itself
+-- again (after someone held Ctrl+T to get to it).
+session.KIOSK_IDLE_SECONDS = 60
+
+--- The kiosk command (setting blockos.kiosk), if this computer is a kiosk.
+-- @treturn string|nil
+function session.kiosk_command()
+  local command = settings.get("blockos.kiosk")
+  if type(command) ~= "string" or command:match("^%s*$") then
+    return nil
+  end
+  return command
+end
+
+--- A "shell" that runs one command and nothing else: when the app exits (q) or crashes it
+-- starts again; holding Ctrl+T ends the kiosk session (back to the login screen).
+-- @tparam table shell The rom shell API.
+-- @tparam string command
+-- @treturn function function() runs until Ctrl+T
+function session.kiosk_shell(shell, command)
+  return function()
+    while true do
+      local is_terminated = false
+      parallel.waitForAny(function()
+        shell.run(command)
+      end, function()
+        os.pullEventRaw("terminate")
+        is_terminated = true
+      end)
+      if is_terminated then
+        return
+      end
+      log.info("session", "kiosk: %s exited, starting it again", command)
+      -- A short pause; Ctrl+T now ends the kiosk too (sleep would raise "Terminated").
+      local timer = os.startTimer(1)
+      while true do
+        local event, id = os.pullEventRaw()
+        if event == "terminate" then
+          return
+        elseif event == "timer" and id == timer then
+          break
+        end
+      end
+    end
+  end
+end
+
+-- The login screen, until someone logs in, or (kiosk) nobody touched it for a while.
+local function login_or_idle(on_ready, idle_seconds)
+  local user = nil
+  parallel.waitForAny(function()
+    user = session.login(on_ready)
+  end, function()
+    local timer = os.startTimer(idle_seconds)
+    while true do
+      local event, id = os.pullEventRaw()
+      if event == "timer" and id == timer then
+        return
+      elseif event == "key" or event == "char" or event == "mouse_click" or event == "paste" then
+        timer = os.startTimer(idle_seconds)
+      end
+    end
+  end)
+  return user
+end
+
 --- Login/session loop. Never returns.
 -- @tparam table shell The rom shell API.
 -- @tparam[opt] function on_ready Called once the first login screen is up.
 function session.run(shell, on_ready)
   local user_shell = session.default_shell(shell)
-  -- Only at boot: after a logout, the login screen is shown as usual.
-  local user = session.autologin_user()
-  if user then
+  -- The automatic login: at boot; on a kiosk also whenever the login screen sat idle.
+  -- People who log in by hand (an admin) always get the normal shell.
+  local function automatic()
+    local user = session.autologin_user()
+    if not user then
+      return false
+    end
     log.info("session", "%s logged in automatically", user.name)
     if on_ready then
       on_ready()
       on_ready = nil
     end
-    session.run_user(user, user_shell)
+    local kiosk = session.kiosk_command()
+    session.run_user(user, kiosk and session.kiosk_shell(shell, kiosk) or user_shell)
+    return true
   end
+  automatic()
   while true do
-    user = session.login(on_ready)
+    local user
+    if session.kiosk_command() then
+      user = login_or_idle(on_ready, session.KIOSK_IDLE_SECONDS)
+    else
+      user = session.login(on_ready)
+    end
     on_ready = nil
-    session.run_user(user, user_shell)
+    if user then
+      session.run_user(user, user_shell)
+    elseif not automatic() then
+      session.run_user(session.login(), user_shell)
+    end
   end
 end
 
