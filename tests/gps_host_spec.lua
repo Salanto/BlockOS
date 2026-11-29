@@ -69,7 +69,7 @@ return function(t)
       t.ok(text:find("set to -91 57 62", 1, true), "names the wrong host: " .. text)
       local all_off = { { x = 0, y = 65, z = 59, distance = 50 }, { x = 5, y = 65, z = 59,
         distance = 60 } }
-      _, rows = gps_host.check(set, all_off)
+      rows = select(2, gps_host.check(set, all_off))
       t.ok(gps_host.off_text(set, rows):find("This host's setting is probably wrong", 1, true))
     end)
 
