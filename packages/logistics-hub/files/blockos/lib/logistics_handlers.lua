@@ -498,9 +498,9 @@ function logistics_handlers.new(hub)
         return nil, "a position needs x, y and z"
       end
       if args.filter then
-        local ok, err = logistics.set_storage_rules({ storages = {} }, "check", args.filter)
+        local ok, rules_error = logistics.set_storage_rules({ storages = {} }, "check", args.filter)
         if not ok then
-          return nil, err
+          return nil, rules_error
         end
       end
       return hub.set_storage(row, {
