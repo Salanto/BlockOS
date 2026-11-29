@@ -172,9 +172,16 @@ config.define("blockos.logistics.board", {
   type = "string",
 })
 config.define("blockos.logistics.board_style", {
-  description = "Board on a monitor: auto (the wall when it fits, else the list), wall or list.",
+  description = "Board on a monitor: auto (the wall when it fits, else the list), wall, list"
+    .. " or craftnet (orders and crafting machines).",
   default = "auto",
   type = "string",
+})
+config.define("blockos.logistics.backup", {
+  description = "On the controller: copy the crafting orders, the recipe library and the"
+    .. " levels to BAK- floppies (blank ones are claimed) every few minutes.",
+  default = false,
+  type = "boolean",
 })
 config.define("blockos.logistics.reactions", {
   description = "Redstone outputs that are on while an item is low: { { item, target, side } }.",

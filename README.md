@@ -459,6 +459,17 @@ teaching needed. A second smelting cell anywhere doubles smelting without new re
 only one node (losing it stops that work), which library recipes have no machine yet, and
 which cells no recipe uses.
 
+**The CraftNet board.** `logistics board <monitor> craftnet` shows the open orders (how far,
+and why one waits) and every crafting machine of every node as a picture that moves while it
+works, with how many of its slots are busy; an offline node's machines turn grey. Install
+`machine-icons` (and `machine-icons-<mod>` for your mods) on that computer for the
+pictures; without them the board shows the same as text.
+
+**Backups.** `logistics backup on` on the controller copies the crafting orders, the recipe
+library and the controller's config onto floppies every five minutes: put a blank floppy in
+a disk drive there and it is claimed as `BAK-1` (only blank ones are ever touched). A
+controller that starts without its books, say on a new computer, takes the newest copy.
+
 `logistics map` (or `m` in the Storage tab) shows a node as a map: inputs and outputs on the
 left, storage on the right with fill bars, and items flying along the lines as they are sorted
 or requested; Tab shows the next node. Advanced computers get colours and mouse clicks; basic

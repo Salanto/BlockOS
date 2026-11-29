@@ -13,7 +13,7 @@
 --                                      nearest depot to this computer, by GPS)
 --   logistics depots                   the depots, nearest first
 --   logistics map                      the network map, with item moves animated
---   logistics board <peripheral> [wall|list|auto] | off
+--   logistics board <peripheral> [wall|list|craftnet|auto] | off
 --                                      a board on a monitor or Display Link: the wall
 --                                      (whole network, animated) on big monitors, else
 --                                      the list of levels
@@ -39,6 +39,8 @@
 --   logistics order show <id>          the order's chain, why parts wait, its log
 --   logistics order cancel|resume <id>       stop an order, or resume a held one
 --   logistics capabilities             crafting machine slots per node and in total
+--   logistics backup on|off            on the controller: copy the crafting books to BAK-
+--                                      floppies, and take them back after a loss
 --   logistics library ...              shared recipes any cell of their kind runs, and
 --                                      which kind to prefer per item
 --   logistics cell ...                 on a crafting node: cells (machines behind an inbox
@@ -65,7 +67,7 @@ local function print_usage()
   print("       logistics storage [list] | role <chest> <role> | label <chest> <label>")
   print("       logistics storage pos <chest> <x y z> | here | clear")
   print("       logistics request <item> [count] [output chest | here]")
-  print("       logistics board <peripheral> [wall|list|auto] | off")
+  print("       logistics board <peripheral> [wall|list|craftnet|auto] | off")
   print("       logistics sound note|sound|file <value> [volume] | test")
   print("       logistics react add <item> <target> <side> | remove <item> | list")
   print("       logistics levels import <node>")
@@ -76,6 +78,7 @@ local function print_usage()
   print("       logistics capabilities (or pools): crafting machines per node")
   print("       logistics cell list | scan | add | producer | teach | makes | del")
   print("       logistics library [list] | add <item> from <cell> | del | prefer")
+  print("       logistics backup on | off   (crafting books onto BAK- floppies)")
   print("       logistics rename <name> | rename --clear")
 end
 
@@ -164,7 +167,7 @@ local function show_alerts(connection)
   end
 end
 
-local BOARD_STYLES = { auto = true, wall = true, list = true }
+local BOARD_STYLES = { auto = true, wall = true, list = true, craftnet = true }
 
 local function set_board(name, style)
   if not (blockos.user and blockos.user.is_admin) then
@@ -571,6 +574,17 @@ if command == "rename" then
     rename(options.words[2])
   else
     print_usage()
+  end
+elseif command == "backup" then
+  local value = options.words[2]
+  if value ~= "on" and value ~= "off" then
+    print("Usage: logistics backup on | off   (on the controller)")
+  elseif not (blockos.user and blockos.user.is_admin) then
+    fail("Only administrators can change this.")
+  else
+    blockos.config.set("blockos.logistics.backup", value == "on")
+    ui.print(value == "on" and "Crafting books are copied to BAK- floppies every few minutes;"
+      .. " blank floppies in drives here are claimed." or "No more BAK- copies.", "ok")
   end
 elseif command == "board" then
   if options.words[2] then

@@ -71,6 +71,19 @@ local function run(ctx)
   local log = ctx.log
 
   local path = config_path()
+  -- A controller that starts without its books takes the newest BAK- copy (if any).
+  local craftnet_backup = import("craftnet_backup")
+  local backup_files = {
+    ["craftnet-book"] = import("paths").top(BOOK_FILE),
+    ["craftnet-library"] = import("paths").top(LIBRARY_FILE),
+    ["logistics-controller"] = path,
+  }
+  if ctx.config.get("blockos.logistics.backup", false) then
+    local restored = craftnet_backup.restore(backup_files)
+    if #restored > 0 then
+      log.warn("restored from a BAK- floppy: %s", table.concat(restored, ", "))
+    end
+  end
   local config = logistics.normalise(fs.exists(path) and fsx.read_table(path) or {})
   local function save()
     if pcall(fsx.write_table, path, config) then
@@ -141,6 +154,7 @@ local function run(ctx)
     return remote_proxy(rpc, id, logistics_client.NODE_PROTOCOL)
   end)
   local snapshot_due, snapshot_at = false, os.clock()
+  local backup_at = -math.huge -- the first copy right away
   local function save_snapshot()
     if pcall(fsx.write_table, nodes_path, hub.snapshot_nodes()) then
       snapshot_due, snapshot_at = false, os.clock()
@@ -251,6 +265,14 @@ local function run(ctx)
         hub.craftnet_tick()
         if snapshot_due and os.clock() - snapshot_at >= SNAPSHOT_SECONDS then
           save_snapshot()
+        end
+        if ctx.config.get("blockos.logistics.backup", false)
+          and os.clock() - backup_at >= craftnet_backup.SECONDS then
+          backup_at = os.clock()
+          hub.save_book(true)
+          if craftnet_backup.save(backup_files) == 0 then
+            log.warn("no BAK- floppy to copy the crafting books to (put in a blank one)")
+          end
         end
       end
     end,
