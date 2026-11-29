@@ -370,7 +370,7 @@ Peer liveness uses the local receive time, never the sender's clock.
   so the service must wait for them itself), `category` (groups it in Get apps: System,
   Admin, Storage, Communication, Security, Turtles, Fun) and `apps` (`{ { command, title,
   description, keep_open? } }`: what the launcher lists once installed; keep_open for
-  commands that only print). Both are kept in `packages.db` and the indexes. Every package
+  commands that only print). Both are kept in `packages.db` and the indexes. `setup` (lines `pkg install` prints for a newly installed package, e.g. the command that configures it, then waits for a key before the reboot). Every package
   with something to open declares its apps, so nobody needs to know a command's name.
 - **Storage housekeeping:** `blockos status` shows where disk space goes; `blockos cleanup`
   deletes the previous version (no rollback afterwards) and the old log. Boot finishes or

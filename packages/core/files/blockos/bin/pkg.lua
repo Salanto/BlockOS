@@ -123,15 +123,43 @@ local function choose_source(options)
   return pkg_remote.default_source()
 end
 
+-- What newly installed packages say to do next (manifest `setup`: lines such as the
+-- command that configures it), so nobody has to look it up.
+-- @treturn {string...}
+local function setup_lines(packages)
+  local installed = pkg.installed()
+  local lines = {}
+  for _, bundle in ipairs(packages) do
+    local manifest = bundle.manifest
+    if not installed[manifest.name] and type(manifest.setup) == "table" then
+      for _, line in ipairs(manifest.setup) do
+        lines[#lines + 1] = tostring(line)
+      end
+    end
+  end
+  return lines
+end
+
 local function apply_and_reboot(packages, apply_options)
   apply_options.progress = show_progress
+  local next_steps = setup_lines(packages)
   local ok, err = pkg.apply(packages, apply_options)
   if not ok then
     ui.print("Failed: " .. err, "error")
     return
   end
-  ui.print("Done. Rebooting to load the changes...", "ok")
-  sleep(2)
+  if #next_steps > 0 then
+    -- Wait for a key: the reboot would wipe these before anyone read them.
+    ui.print("Done. Next, after the reboot:", "ok")
+    for _, line in ipairs(next_steps) do
+      ui.print("  " .. line)
+    end
+    ui.print("Press any key to reboot.", "dim")
+    os.pullEvent("key")
+  else
+    ui.print("Done. Rebooting to load the changes...", "ok")
+    sleep(2)
+  end
   os.reboot()
 end
 

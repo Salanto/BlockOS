@@ -511,7 +511,7 @@ prints the same contents.
 
 **GPS (`gps-host`).** Positions come from CC's GPS: four host computers with wireless or
 ender modems, not all at the same height. Install `gps-host` on each (`pkg install
-gps-host`) and give it that computer's own coordinates: look at the computer, read
+gps-host`, which ends by showing the command below) and give it that computer's own coordinates: look at the computer, read
 "Targeted Block" in F3, then `gps-host set <x> <y> <z>` (a fifth host and later can use
 `gps-host set auto`). The host answers GPS requests as a service, so it keeps running BlockOS
 like any other computer; until it has a position and a wireless modem it shows a notice.
