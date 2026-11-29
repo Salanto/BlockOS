@@ -405,7 +405,9 @@ return function(t)
         end })
       local function report(name, kind, iron)
         hub.update(name, { totals = { ["minecraft:iron_ingot"] = { count = iron,
-          label = "Iron" } }, blocks = {}, poll_seconds = 1000, kind = kind }, {})
+          label = "Iron" } }, poll_seconds = 1000, kind = kind,
+          blocks = { { handle = "chest_1", role = kind == "crafting" and "machine" or "storage" } }
+        }, {})
       end
       report("smeltery", "crafting", 0)
       report("store-a", "storage", 5)
