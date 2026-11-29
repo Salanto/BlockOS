@@ -60,6 +60,7 @@ local ARGS = {
     item = ITEM,
     count = { type = "number", min = 1 },
     output = { type = "string", optional = true, max = 96 },
+    preview = { type = "boolean", optional = true }, -- only say what it would take
   },
   order_id = { id = { type = "number", min = 1 } },
   -- A crafting node asks for work: `free` [item] = { runs, makes } (logistics_hub_craftnet).
@@ -388,6 +389,11 @@ function logistics_handlers.new(hub)
     if not item then
       return nil, label_or_error
     end
+    if args.preview then
+      local preview = hub.preview(item, math.floor(args.count), visible)
+      preview.item, preview.label, preview.count = item, label_or_error, math.floor(args.count)
+      return { preview = preview }
+    end
     local output = nil
     if args.output then
       local output_error
@@ -413,6 +419,11 @@ function logistics_handlers.new(hub)
   handlers.orders = user_op(function()
     return hub.orders()
   end)
+
+  --- An order's chain: each part's state, why it waits, and the order's log.
+  handlers.order_status = with_args(ARGS.order_id, user_op(function(_, args)
+    return hub.order_status(math.floor(args.id))
+  end))
 
   handlers.order_cancel = with_args(ARGS.order_id, user_op(function(_, args)
     return hub.order_cancel(math.floor(args.id))

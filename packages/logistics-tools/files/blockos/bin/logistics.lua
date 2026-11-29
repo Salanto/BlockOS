@@ -34,7 +34,9 @@
 --   logistics craft [<item> [count]]  crafting: what can be made, jobs, order some
 --                                      (logistics craft help: teaching and recipes)
 --   logistics orders                   CraftNet orders and refills, with why they wait
---   logistics order <item> [count] [output]   order items (delivered to the output)
+--   logistics order <item> [count] [output]   order items (delivered to the output);
+--                                      shows what it would take and asks (--yes: no)
+--   logistics order show <id>          the order's chain, why parts wait, its log
 --   logistics order cancel|resume <id>       stop an order, or resume a held one
 --   logistics capabilities             crafting machine slots per node and in total
 --   logistics rename <name> | --clear  on the controller: register as logistics-<name>
@@ -65,7 +67,8 @@ local function print_usage()
   print("       logistics levels import <node>")
   print("       logistics node forget|private <node> | side <side> | alone")
   print("       logistics craft [<item> [count]] | craft help")
-  print("       logistics orders | order <item> [count] [output] | order cancel|resume <id>")
+  print("       logistics orders | order <item> [count] [output] [--yes]")
+  print("       logistics order show|cancel|resume <id>")
   print("       logistics capabilities (or pools): crafting machines per node")
   print("       logistics rename <name> | rename --clear")
 end

@@ -193,8 +193,56 @@ end
 
 local function order_usage()
   print("Usage: logistics orders")
-  print("       logistics order <item> [count] [output chest]")
-  print("       logistics order cancel <id> | resume <id>")
+  print("       logistics order <item> [count] [output chest] [--yes]")
+  print("       logistics order show <id> | cancel <id> | resume <id>")
+end
+
+-- "8 Oak Planks, 2 Oak Log" from { [item] = count }.
+local function list_counts(counts)
+  local parts = {}
+  for item, count in pairs(counts or {}) do
+    parts[#parts + 1] = count .. " " .. (item:match(":(.*)") or item)
+  end
+  table.sort(parts)
+  return #parts > 0 and table.concat(parts, ", ") or "nothing"
+end
+
+local function show_preview(preview)
+  ui.print(string.format("%d %s would take:", preview.count, tostring(preview.label)))
+  ui.print("  make: " .. list_counts(preview.make))
+  ui.print("  use:  " .. list_counts(preview.use))
+  if not preview.ok then
+    ui.print("  missing (nothing makes it): " .. list_counts(preview.missing), "warn")
+  end
+end
+
+-- An order's chain, indented by depth, then its log.
+local function show_order(connection, id)
+  local tree, err = connection.call("order_status", { id = id })
+  if not tree then
+    return fail(err)
+  end
+  ui.title("Order #" .. id)
+  for _, row in ipairs(tree.rows) do
+    local text = string.format("%s#%d %s %d/%d %s", string.rep("  ", row.depth), row.id,
+      ui.fit(row.label or row.item, 20), row.made or 0, row.want or 0, row.state)
+    if #row.nodes > 0 then
+      text = text .. " @" .. table.concat(row.nodes, ",")
+    end
+    ui.print(text, ORDER_ROLES[row.state] or "text")
+    if row.reason then
+      ui.print(string.rep("  ", row.depth) .. "   " .. row.reason, "dim")
+    end
+    if next(row.held) then
+      ui.print(string.rep("  ", row.depth) .. "   held for it: " .. list_counts(row.held), "dim")
+    end
+  end
+  if #tree.log > 0 then
+    ui.title("Log")
+    for _, line in ipairs(tree.log) do
+      ui.print(line, "dim")
+    end
+  end
 end
 
 --- Run `logistics order ...` / `logistics orders`.
@@ -211,6 +259,13 @@ function logistics_craft_cli.orders(words, connect)
   end
   if words[1] == "orders" or action == "list" then
     return list_orders(connection)
+  end
+  if action == "show" then
+    local id = tonumber((tostring(words[3] or "")):gsub("^#", ""), 10)
+    if not id then
+      return order_usage()
+    end
+    return show_order(connection, id)
   end
   if action == "cancel" or action == "resume" then
     local id = tonumber((tostring(words[3] or "")):gsub("^#", ""), 10)
@@ -229,9 +284,33 @@ function logistics_craft_cli.orders(words, connect)
     end
     return
   end
-  local count = tonumber(words[3]) or 1
+  local is_sure = false
+  local rest = {}
+  for index = 3, #words do
+    if words[index] == "--yes" then
+      is_sure = true
+    else
+      rest[#rest + 1] = words[index]
+    end
+  end
+  local count = tonumber(rest[1]) or 1
+  local output = rest[2]
+  if not is_sure then
+    -- Say what it would take first, then ask.
+    local answer, preview_error = connection.call("order", { item = action, count = count,
+      output = output, preview = true })
+    if not answer then
+      return fail(preview_error)
+    end
+    show_preview(answer.preview)
+    write("Place the order? (y/n) ")
+    if not (read() or ""):lower():find("^y") then
+      ui.print("Not ordered.", "dim")
+      return
+    end
+  end
   local result, err = connection.call("order", { item = action, count = count,
-    output = words[4] })
+    output = output })
   if not result then
     return fail(err)
   end

@@ -407,6 +407,16 @@ that goes quiet gives its batches back after two minutes. `logistics capabilitie
 crafting machines per node (each machine group and machine block, how many are busy) and
 the totals for the network.
 
+**Chains.** Order pistons when there are no planks, and the planks get made first: every
+couple of seconds the controller checks each order's ingredients against stock, and orders
+whatever is short from the nodes that can make it (only what stock, earlier batches and
+items held for it don't cover). What a step makes is held for the step that needs it, so a
+refill or another order can't take it in between. `logistics order` first shows what an
+order would make, use and lack, then asks (`--yes` skips that); `logistics order show <id>`
+shows the whole chain, why each part waits ("needs 4 cobblestone (nothing makes it)") and
+the order's log. A recipe that needs its own result, or a chain deeper than 8 steps, is
+refused instead of looping.
+
 `logistics map` (or `m` in the Storage tab) shows a node as a map: inputs and outputs on the
 left, storage on the right with fill bars, and items flying along the lines as they are sorted
 or requested; Tab shows the next node. Advanced computers get colours and mouse clicks; basic

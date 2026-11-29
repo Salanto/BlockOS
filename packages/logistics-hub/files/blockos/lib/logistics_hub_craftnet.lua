@@ -14,6 +14,13 @@
 -- out gives the rest of the work back. Free stock = stock - reserved - held, and that is
 -- what players can request.
 --
+-- Chains: every round each open demand is checked against its recipe. Whatever its
+-- ingredients lack beyond free stock, what is held for it and what its child demands
+-- will still bring, becomes a child demand (when some node can make it), with the
+-- order's priority. What a child makes is held for its parent. A recipe that would need
+-- its own result (a loop) or a chain deeper than MAX_DEPTH is refused, and a demand
+-- whose ingredient nothing makes is blocked with the reason.
+--
 -- Nothing is handed out while the hub warms up after a restart: stock is not known yet.
 -- @module logistics_hub_craftnet
 
@@ -35,6 +42,8 @@ logistics_hub_craftnet.MAX_BATCH_RUNS = 16
 logistics_hub_craftnet.WAIT_SECONDS = 5
 --- Answers to recent claims, by ask id (a repeated ask gets the same answer).
 logistics_hub_craftnet.KEEP_ANSWERS = 64
+--- Deepest chain (an order's ingredients' ingredients ...).
+logistics_hub_craftnet.MAX_DEPTH = 8
 
 local OPEN_JOB = { queued = true, running = true, waiting = true }
 local ENDED_JOB = { done = true, failed = true, cancelled = true }
@@ -142,12 +151,25 @@ function logistics_hub_craftnet.attach(hub, internal)
     return crafting and crafting.needs and crafting.needs[item] or {}
   end
 
-  -- How many runs the free stock covers (at most `most`).
-  local function runs_covered(needs, most)
+  -- How many one run of the node's recipe makes.
+  local function makes_of(name, item)
+    local crafting = crafting_of(name)
+    local makes = crafting and crafting.makes and crafting.makes[item]
+    return math.max(1, math.floor(tonumber(makes) or 1))
+  end
+
+  -- What a demand may use of an ingredient: free stock plus what is held for it.
+  local function available_for(demand, ingredient)
+    return hub.free_stock(ingredient) + book.hold_of(demand.id, ingredient)
+  end
+
+  -- How many runs the stock covers for a demand (at most `most`).
+  local function runs_covered(needs, most, demand)
     local runs = most
     for ingredient, count in pairs(needs) do
       if count > 0 then
-        runs = math.min(runs, math.floor(hub.free_stock(ingredient) / count))
+        local have = demand and available_for(demand, ingredient) or hub.free_stock(ingredient)
+        runs = math.min(runs, math.floor(have / count))
       end
     end
     return math.max(0, runs)
@@ -248,8 +270,7 @@ function logistics_hub_craftnet.attach(hub, internal)
       return
     end
     if claims(name) then
-      book.unblock(demand) -- it asks for work itself; nothing to push
-      return
+      return -- it asks for work itself; nothing to push
     end
     if demand.target and untagged_open_job(name, demand.item) then
       book.adopt(demand, name)
@@ -265,7 +286,7 @@ function logistics_hub_craftnet.attach(hub, internal)
       return
     end
     local needs = needs_of(name, demand.item)
-    if runs_covered(needs, 1) < 1 then
+    if runs_covered(needs, 1, demand) < 1 then
       book.block(demand, "waiting for ingredients")
       return
     end
@@ -276,6 +297,7 @@ function logistics_hub_craftnet.attach(hub, internal)
     end
     local tag = book.start_batch(demand, name, left, { reserved = needs, pushed = true,
       lease_until = now + logistics_hub_craftnet.FIRST_LEASE_SECONDS })
+    book.take_hold(demand.id, needs)
     demand.asked_at = now
     defer(function()
       local result, err = proxy.craft(demand.item, left, tag)
@@ -332,14 +354,183 @@ function logistics_hub_craftnet.attach(hub, internal)
     end)
   end
 
-  --- One CraftNet round: renew or give back leases, push to nodes that do not ask,
-  -- deliver finished orders, stop stray jobs, save.
+  ---------------------------------------------------------------------------
+  -- Chains
+  ---------------------------------------------------------------------------
+
+  local function label_of(item)
+    return ((hub.totals()[item] or {}).label) or item
+  end
+
+  -- The recipe for an item: the first online node (by name) that has one.
+  -- @treturn string|nil node, table needs per run, number makes per run
+  local function recipe_for(item, visible)
+    for _, name in ipairs(hub.node_names(visible)) do
+      local entry = hub.nodes[name]
+      local crafting = entry.report.crafting
+      if crafting and not internal.is_stale(entry) then
+        for _, craftable in ipairs(crafting.recipes or {}) do
+          if craftable == item then
+            return name, needs_of(name, item), makes_of(name, item)
+          end
+        end
+      end
+    end
+    return nil
+  end
+
+  local function has_ancestor(demand, item)
+    local each = demand.parent and book.demands[demand.parent]
+    while each do
+      if each.item == item then
+        return true
+      end
+      each = each.parent and book.demands[each.parent]
+    end
+    return false
+  end
+
+  local LIVE = { open = true, blocked = true, held = true }
+
+  -- What the demand's child demands for an ingredient will still bring.
+  local function coming(demand, ingredient)
+    local total = 0
+    for _, child in ipairs(book.children(demand.id)) do
+      if child.item == ingredient and LIVE[child.state] then
+        total = total + math.max(0, child.want - book.made(child))
+      end
+    end
+    return total
+  end
+
+  -- Post child demands for what the demand's ingredients lack (see the module comment).
+  local function expand(demand)
+    local left = book.left(demand, hub.free_stock(demand.item))
+    if left <= 0 then
+      return
+    end
+    local name, needs, makes = recipe_for(demand.item, visible_for(demand))
+    if not name then
+      book.block(demand, "no node has a recipe for " .. (demand.label or demand.item))
+      return
+    end
+    local runs = math.ceil(left / makes)
+    local missing = {}
+    local ingredients = {}
+    for ingredient in pairs(needs) do
+      ingredients[#ingredients + 1] = ingredient
+    end
+    table.sort(ingredients)
+    for _, ingredient in ipairs(ingredients) do
+      local short = needs[ingredient] * runs - available_for(demand, ingredient)
+        - coming(demand, ingredient)
+      if short > 0 then
+        local label = label_of(ingredient)
+        if has_ancestor(demand, ingredient) or ingredient == demand.item then
+          missing[#missing + 1] = short .. " " .. label .. " (its recipe needs itself)"
+        elseif (demand.depth or 0) >= logistics_hub_craftnet.MAX_DEPTH then
+          missing[#missing + 1] = short .. " " .. label .. " (chain too deep)"
+        elseif recipe_for(ingredient, visible_for(demand)) then
+          local child, err = book.child(demand, ingredient, short, label)
+          if not child then
+            missing[#missing + 1] = short .. " " .. label .. " (" .. tostring(err) .. ")"
+          end
+        else
+          missing[#missing + 1] = short .. " " .. label .. " (nothing makes it)"
+        end
+      end
+    end
+    if #missing > 0 then
+      book.block(demand, "needs " .. table.concat(missing, ", "))
+    else
+      book.unblock(demand) -- whatever it waited for is coming; claims say if not
+    end
+  end
+
+  -- Child demands whose parent finished or went away: stop and drop them.
+  local function drop_orphans(now)
+    for _, demand in pairs(book.demands) do
+      local parent = demand.parent and book.demands[demand.parent]
+      local is_orphan = demand.parent and (not parent or not LIVE[parent.state])
+      if is_orphan and demand.state ~= "done" then
+        for _, job in ipairs(book.drop(demand)) do
+          local entry = hub.nodes[job.node]
+          if entry and entry.proxy.craft_cancel then
+            stopping[job.tag] = now
+            defer(function() entry.proxy.craft_cancel(job.item, job.tag) end)
+          end
+        end
+      elseif is_orphan then
+        book.drop(demand)
+      end
+    end
+  end
+
+  --- What an order would take: what gets made, what comes out of stock, what is missing.
+  -- Nothing is reserved; it is an estimate from stock as it is now.
+  -- @tparam string item
+  -- @tparam number count
+  -- @tparam[opt] function visible
+  -- @treturn table { make = { [item] = n }, use = { [item] = n }, missing = { [item] = n },
+  --   ok }
+  function hub.preview(item, count, visible)
+    local free, make, use, missing = {}, {}, {}, {}
+    local function stock(each)
+      if free[each] == nil then
+        free[each] = hub.free_stock(each, visible)
+      end
+      return free[each]
+    end
+    local craft
+    local function need(each, amount, path, depth)
+      local take = math.min(stock(each), amount)
+      if take > 0 then
+        free[each] = free[each] - take
+        use[each] = (use[each] or 0) + take
+      end
+      if amount - take > 0 then
+        craft(each, amount - take, path, depth)
+      end
+    end
+    function craft(each, amount, path, depth)
+      local name, needs, makes = recipe_for(each, visible)
+      if not name or path[each] or depth > logistics_hub_craftnet.MAX_DEPTH then
+        missing[each] = (missing[each] or 0) + amount
+        return
+      end
+      local runs = math.ceil(amount / makes)
+      make[each] = (make[each] or 0) + runs * makes
+      path[each] = true
+      for ingredient, per_run in pairs(needs) do
+        need(ingredient, per_run * runs, path, depth + 1)
+      end
+      path[each] = nil
+    end
+    craft(item, count, {}, 0)
+    return { make = make, use = use, missing = missing, ok = next(missing) == nil }
+  end
+
+  --- An order's chain, with each part's state and why it waits, and its log.
+  -- @tparam number id
+  -- @treturn[1] table see craftnet_book.tree
+  -- @treturn[2] nil
+  -- @treturn[2] string why not
+  function hub.order_status(id)
+    return book.tree(id)
+  end
+
+  --- One CraftNet round: expand chains, renew or give back leases, push to nodes that do
+  -- not ask, deliver finished orders, stop stray jobs, save.
   function hub.craftnet_tick()
     if hub.is_warming() then
       return
     end
     local now = logistics_hub.env.clock()
     book.prune()
+    drop_orphans(now)
+    for _, demand in ipairs(book.open()) do
+      expand(demand)
+    end
     for _, demand in ipairs(book.open()) do
       for tag, batch in pairs(demand.batches) do
         follow_batch(demand, tag, batch, now)
@@ -379,14 +570,7 @@ function logistics_hub_craftnet.attach(hub, internal)
         end
       end
     end
-    table.sort(list, function(a, b)
-      local pa = craftnet_book.PRIORITY[a.priority] or 9
-      local pb = craftnet_book.PRIORITY[b.priority] or 9
-      if pa ~= pb then
-        return pa < pb
-      end
-      return a.id < b.id
-    end)
+    table.sort(list, craftnet_book.before)
     return list
   end
 
@@ -418,10 +602,12 @@ function logistics_hub_craftnet.attach(hub, internal)
       local left = book.left(demand, hub.free_stock(item))
       local runs = math.min(room[item], math.ceil(left / makes))
       local needs = needs_of(name, item)
-      runs = runs_covered(needs, runs)
+      runs = runs_covered(needs, runs, demand)
       if runs >= 1 then
-        local tag = book.start_batch(demand, name, runs * makes, { reserved = scaled(needs, runs),
+        local reserved = scaled(needs, runs)
+        local tag = book.start_batch(demand, name, runs * makes, { reserved = reserved,
           lease_until = now + logistics_hub_craftnet.FIRST_LEASE_SECONDS })
+        book.take_hold(demand.id, reserved)
         room[item] = room[item] - runs
         batches[#batches + 1] = { tag = tag, item = item, count = runs * makes }
       elseif room[item] > 0 then

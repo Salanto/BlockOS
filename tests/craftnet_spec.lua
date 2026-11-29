@@ -412,4 +412,185 @@ return function(t)
     local handlers = world.import("logistics_handlers").new(hub)
     t.eq(handlers.capabilities({ local_admin = true }, {}).totals["@mixers"].slots, 6)
   end)
+
+  -- Chains: one node that asks for work and knows two recipes. A piston takes 3 planks
+  -- and 4 cobblestone; one run of planks takes 1 log and makes 4. Storage has logs and
+  -- cobblestone but no planks. `recipes` adds or changes recipes for a test.
+  local PISTON, PLANKS = "minecraft:piston", "minecraft:oak_planks"
+  local LOG, COBBLE = "minecraft:oak_log", "minecraft:cobblestone"
+  local function chain_hub(recipes)
+    local import = t.fresh_import()
+    import("roles").env.is_joined = function() return false end
+    import("logistics_alarms").env.broadcast = function() end
+    local hub_module = import("logistics_hub")
+    local now = 0
+    hub_module.env.clock = function() return now end
+    local cancelled = {}
+    local hub = hub_module.new({ config = {}, save = function() return true end,
+      book = { save = function() return true end } })
+    local world = { import = import, cancelled = cancelled,
+      stock = { [PISTON] = 0, [PLANKS] = 0, [LOG] = 50, [COBBLE] = 99 },
+      needs = { [PISTON] = { [PLANKS] = 3, [COBBLE] = 4 }, [PLANKS] = { [LOG] = 1 } },
+      makes = { [PLANKS] = 4 } }
+    for item, needs in pairs(recipes or {}) do
+      world.needs[item] = needs
+    end
+    local proxy = { craft_cancel = function(item, tag)
+      cancelled[#cancelled + 1] = { item = item, tag = tag }
+      return true
+    end }
+    function world.report(jobs)
+      local totals, list = {}, {}
+      for item, count in pairs(world.stock) do
+        totals[item] = { count = count, label = item:match(":(.*)") }
+      end
+      for item in pairs(world.needs) do
+        list[#list + 1] = item
+      end
+      hub.update("workshop", { totals = totals, blocks = {}, poll_seconds = 1000,
+        crafting = { recipes = list, jobs = jobs or {}, claims = true, needs = world.needs,
+          makes = world.makes } }, proxy)
+    end
+    function world.claim(ask, free)
+      return hub.claim("workshop", ask, free)
+    end
+    world.report()
+    return hub, world
+  end
+
+  local function batch_for(answer, item)
+    for _, batch in ipairs(answer.batches or {}) do
+      if batch.item == item then
+        return batch
+      end
+    end
+    return nil
+  end
+
+  t.it("chains: missing planks become a child demand; what it makes is held for the parent",
+    function()
+      local hub, world = chain_hub()
+      local placed = assert(hub.order(PISTON, 2))
+      local root = hub.book.demands[placed.order + 1]
+      local children = hub.book.children(root.id)
+      t.eq(#children, 1, "one child demand: the planks")
+      t.eq(children[1].item, PLANKS)
+      t.eq(children[1].want, 6, "3 planks for each of 2 pistons")
+      t.eq(children[1].priority, "player", "a player's chain keeps the player's priority")
+      hub.craftnet_tick()
+      t.eq(#hub.book.children(root.id), 1, "not posted again every round")
+      local answer = world.claim("a1", { [PISTON] = { runs = 2, makes = 1 },
+        [PLANKS] = { runs = 4, makes = 4 } })
+      t.eq(batch_for(answer, PISTON), nil, "no planks yet: no pistons")
+      local planks = assert(batch_for(answer, PLANKS))
+      t.eq(planks.count, 8, "two runs of 4 cover the 6")
+      world.stock[PLANKS] = 8
+      world.report({ { item = PLANKS, count = 8, made = 8, state = "done", tag = planks.tag,
+        at = 1 } })
+      hub.craftnet_tick()
+      t.eq(hub.book.hold_of(root.id, PLANKS), 6, "6 planks held for the pistons")
+      t.eq(hub.free_stock(PLANKS), 2, "the 2 extra are free stock")
+      local next_answer = world.claim("a2", { [PISTON] = { runs = 2, makes = 1 } })
+      local pistons = assert(batch_for(next_answer, PISTON))
+      t.eq(pistons.count, 2)
+      t.eq(hub.book.hold_of(root.id, PLANKS), 0, "the batch took the held planks")
+      t.eq(hub.book.reserved()[PLANKS], 6)
+      t.eq(hub.free_stock(PLANKS), 2, "the extra planks stay free")
+    end)
+
+  t.it("chains: something nothing makes blocks the order with the reason", function()
+    local hub, world = chain_hub()
+    world.stock[COBBLE] = 0
+    world.report()
+    local placed = assert(hub.order(PISTON, 1))
+    local rows = assert(hub.order_status(placed.order)).rows
+    t.eq(rows[1].state, "blocked")
+    t.ok(rows[1].reason:find("cobblestone"), rows[1].reason)
+    t.ok(rows[1].reason:find("nothing makes it"), rows[1].reason)
+  end)
+
+  t.it("chains: a recipe that needs its own result is refused", function()
+    local hub, world = chain_hub({ [PLANKS] = { [PISTON] = 1 } })
+    world.stock[PISTON] = 0
+    world.report()
+    local placed = assert(hub.order(PISTON, 1))
+    hub.craftnet_tick() -- the planks demand posted last round is checked now
+    local tree = assert(hub.order_status(placed.order))
+    local child = tree.rows[2]
+    t.eq(child.item, PLANKS)
+    t.eq(child.depth, 1)
+    t.eq(child.state, "blocked")
+    t.ok(child.reason:find("needs itself"), child.reason)
+    t.eq(#tree.rows, 2, "no endless chain")
+  end)
+
+  t.it("chains: cancelling an order cancels its chain and lets held items go", function()
+    local hub, world = chain_hub()
+    local placed = assert(hub.order(PISTON, 2))
+    local root = hub.book.demands[placed.order + 1]
+    local answer = world.claim("a1", { [PLANKS] = { runs = 1, makes = 4 } })
+    local planks = assert(batch_for(answer, PLANKS))
+    world.stock[PLANKS] = 4
+    world.report({ { item = PLANKS, count = 4, made = 4, state = "done", tag = planks.tag,
+      at = 1 } })
+    hub.craftnet_tick()
+    t.eq(hub.book.hold_of(root.id, PLANKS), 4)
+    local second = world.claim("a2", { [PLANKS] = { runs = 1, makes = 4 } })
+    local running = assert(batch_for(second, PLANKS))
+    assert(hub.order_cancel(placed.order))
+    t.eq(hub.book.hold_of(root.id, PLANKS), 0, "the held planks are free again")
+    t.eq(hub.free_stock(PLANKS), 4)
+    t.eq(#hub.book.open(), 0, "nothing of the chain is left open")
+    t.eq(world.cancelled[#world.cancelled].tag, running.tag, "its running batch is stopped")
+  end)
+
+  t.it("the preview says what an order would make, use and miss", function()
+    local hub, world = chain_hub()
+    local preview = hub.preview(PISTON, 2)
+    t.ok(preview.ok)
+    t.eq(preview.make[PISTON], 2)
+    t.eq(preview.make[PLANKS], 8, "whole runs of 4")
+    t.eq(preview.use[LOG], 2)
+    t.eq(preview.use[COBBLE], 8)
+    world.stock[COBBLE] = 3
+    world.report()
+    local short = hub.preview(PISTON, 2)
+    t.ok(not short.ok)
+    t.eq(short.missing[COBBLE], 5)
+    t.eq(next(hub.book.orders), nil, "a preview places nothing")
+    local handlers = world.import("logistics_handlers").new(hub)
+    local answer = assert(handlers.order({ local_admin = true },
+      { item = "piston", count = 2, preview = true }))
+    t.eq(answer.preview.make[PLANKS], 8)
+    t.eq(answer.order, nil)
+  end)
+
+  t.it("the order tree shows each part, and the order keeps a short log", function()
+    local hub, world = chain_hub()
+    local placed = assert(hub.order(PISTON, 2))
+    local answer = world.claim("a1", { [PLANKS] = { runs = 2, makes = 4 } })
+    local planks = assert(batch_for(answer, PLANKS))
+    world.stock[PLANKS] = 8
+    world.report({ { item = PLANKS, count = 8, made = 8, state = "done", tag = planks.tag,
+      at = 1 } })
+    hub.craftnet_tick()
+    local tree = assert(hub.order_status(placed.order))
+    t.eq(tree.rows[1].item, PISTON)
+    t.eq(tree.rows[1].depth, 0)
+    t.eq(tree.rows[1].held[PLANKS], 6)
+    t.eq(tree.rows[2].item, PLANKS)
+    t.eq(tree.rows[2].state, "done")
+    t.ok(#tree.log >= 2, "the child was posted and its batch finished")
+    t.ok(not hub.order_status(999))
+  end)
+
+  t.it("a chain keeps its order's place: a player's planks before an older refill",
+    function()
+      local hub, world = chain_hub()
+      local refill = hub.book.set_level(PLANKS, 40, "Planks")
+      assert(hub.order(PISTON, 2))
+      local answer = world.claim("a1", { [PLANKS] = { runs = 1, makes = 4 } })
+      local batch = assert(batch_for(answer, PLANKS))
+      t.ok(hub.book.by_tag(batch.tag).id ~= refill.id, "the player's chain went first")
+    end)
 end

@@ -19,6 +19,12 @@
 -- MAX_FAILS times in a row is held until a player resumes it. Finished order items
 -- going to an output are held for that order, so nothing else takes them.
 --
+-- Chains: a demand whose ingredients are short gets child demands (book.child) for
+-- them. What a child makes is held for its parent (`holds`): it stays in storage, but
+-- only the parent may use it, and the parent's batches take it first. Every demand
+-- knows its root order, which gives the whole chain the order's priority; cancelling the
+-- order cancels the chain and lets the held items go.
+--
 -- Ids never repeat: the caller saves right after an id is handed out (`ids_changed`).
 -- Pure: no peripherals, no network; real time comes from `now` (ms).
 -- @module craftnet_book
@@ -59,6 +65,31 @@ function craftnet_book.parse_tag(tag)
   return tonumber(demand), tonumber(attempt)
 end
 
+--- The order a demand belongs to (its root): orders and refills are their own root.
+-- @tparam table demand
+-- @treturn number
+function craftnet_book.root_of(demand)
+  return demand.root or demand.order or demand.id
+end
+
+--- Which demand gets work first: player orders before refills, then the older root
+-- (a chain's parts keep their order's place), then the older demand.
+-- @tparam table a
+-- @tparam table b
+-- @treturn boolean
+function craftnet_book.before(a, b)
+  local pa = craftnet_book.PRIORITY[a.priority] or 9
+  local pb = craftnet_book.PRIORITY[b.priority] or 9
+  if pa ~= pb then
+    return pa < pb
+  end
+  local ra, rb = craftnet_book.root_of(a), craftnet_book.root_of(b)
+  if ra ~= rb then
+    return ra < rb
+  end
+  return a.id < b.id
+end
+
 --- What a batch will still add: what it was asked for minus what it made so far.
 -- @tparam table batch
 -- @treturn number
@@ -77,6 +108,7 @@ function craftnet_book.new(options)
     orders = {},  -- [id] = order
     demands = {}, -- [id] = demand, with batches = { [tag] = batch }
     levels = {},  -- [item] = demand id of its level demand
+    holds = {},   -- [demand id] = { [item] = count } made for that demand
     is_dirty = false,
     ids_changed = false,
   }
@@ -225,14 +257,7 @@ function craftnet_book.new(options)
         list[#list + 1] = demand
       end
     end
-    table.sort(list, function(a, b)
-      local pa = craftnet_book.PRIORITY[a.priority] or 9
-      local pb = craftnet_book.PRIORITY[b.priority] or 9
-      if pa ~= pb then
-        return pa < pb
-      end
-      return a.id < b.id
-    end)
+    table.sort(list, craftnet_book.before)
     return list
   end
 
@@ -273,7 +298,112 @@ function craftnet_book.new(options)
         totals[order.item] = (totals[order.item] or 0) + order.count
       end
     end
+    for _, items in pairs(book.holds) do
+      for item, count in pairs(items) do
+        totals[item] = (totals[item] or 0) + count
+      end
+    end
     return totals
+  end
+
+  --- How many of an item are held for a demand.
+  -- @tparam number id demand id
+  -- @tparam string item
+  -- @treturn number
+  function book.hold_of(id, item)
+    return (book.holds[id] or {})[item] or 0
+  end
+
+  local function add_hold(id, item, count)
+    if count <= 0 or not book.demands[id] then
+      return
+    end
+    local items = book.holds[id] or {}
+    items[item] = (items[item] or 0) + count
+    book.holds[id] = items
+    changed()
+  end
+
+  --- A batch of the demand starts: what it reserved comes out of the demand's holds
+  -- first (the same items stop being held and become reserved instead).
+  -- @tparam number id
+  -- @tparam table reserved [item] = count
+  function book.take_hold(id, reserved)
+    local items = book.holds[id]
+    if not items then
+      return
+    end
+    for item, count in pairs(reserved or {}) do
+      if items[item] then
+        items[item] = items[item] - math.min(items[item], count)
+        if items[item] <= 0 then
+          items[item] = nil
+        end
+      end
+    end
+    if next(items) == nil then
+      book.holds[id] = nil
+    end
+    changed()
+  end
+
+  --- Let a demand's held items go back to free stock.
+  -- @tparam number id
+  function book.release_holds(id)
+    if book.holds[id] then
+      book.holds[id] = nil
+      changed()
+    end
+  end
+
+  --- The demands made for a demand's ingredients.
+  -- @tparam number id
+  -- @treturn {table...}
+  function book.children(id)
+    local list = {}
+    for _, demand in pairs(book.demands) do
+      if demand.parent == id then
+        list[#list + 1] = demand
+      end
+    end
+    table.sort(list, function(a, b) return a.id < b.id end)
+    return list
+  end
+
+  --- Add a line to the log of the demand's order (at most 20 kept).
+  -- @tparam table demand
+  -- @tparam string text
+  function book.note(demand, text)
+    local order = book.orders[craftnet_book.root_of(demand)]
+    if not order then
+      return
+    end
+    order.log = order.log or {}
+    table.insert(order.log, "#" .. demand.id .. " " .. text)
+    while #order.log > 20 do
+      table.remove(order.log, 1)
+    end
+    changed()
+  end
+
+  --- A demand for an ingredient the parent is short of. It takes the parent's priority,
+  -- root and allowed nodes; what it makes is held for the parent.
+  -- @tparam table parent
+  -- @tparam string item
+  -- @tparam number want
+  -- @tparam[opt] string label
+  -- @treturn[1] table demand
+  -- @treturn[2] nil
+  -- @treturn[2] string why not (too many open demands)
+  function book.child(parent, item, want, label)
+    if open_count() >= craftnet_book.MAX_OPEN then
+      return nil, "too many open demands (" .. craftnet_book.MAX_OPEN .. ")"
+    end
+    local demand = new_demand({ item = item, label = label, want = math.ceil(want), counted = 0,
+      parent = parent.id, root = craftnet_book.root_of(parent), priority = parent.priority,
+      nodes = copy(parent.nodes), depth = (parent.depth or 0) + 1 })
+    book.note(parent, "needs " .. demand.want .. " " .. (label or item) .. ": #" .. demand.id)
+    return demand
   end
 
   ---------------------------------------------------------------------------
@@ -345,10 +475,16 @@ function craftnet_book.new(options)
       return nil
     end
     demand.batches[tag] = nil
-    demand.counted = (demand.counted or 0) + math.max(0, made or batch.made or 0)
+    local before = demand.counted or 0
+    demand.counted = before + math.max(0, made or batch.made or 0)
     if demand.want then
       demand.counted = math.min(demand.want, demand.counted)
     end
+    if demand.parent then
+      add_hold(demand.parent, demand.item, demand.counted - before)
+    end
+    book.note(demand, string.format("batch %s on %s: %s, %d made", tag, tostring(batch.node),
+      state, math.max(0, made or batch.made or 0)))
     changed()
     if state == "failed" then
       demand.fails = (demand.fails or 0) + 1
@@ -364,6 +500,7 @@ function craftnet_book.new(options)
     end
     if demand.want and demand.counted >= demand.want then
       demand.state = "done"
+      book.release_holds(demand.id)
       finish_order(demand)
       return "done"
     end
@@ -382,10 +519,31 @@ function craftnet_book.new(options)
     end
     demand.batches[tag] = nil
     if demand.want then
-      demand.counted = math.min(demand.want, (demand.counted or 0) + (batch.made or 0))
+      local before = demand.counted or 0
+      demand.counted = math.min(demand.want, before + (batch.made or 0))
+      if demand.parent then
+        add_hold(demand.parent, demand.item, demand.counted - before)
+      end
     end
     demand.reason = reason
     changed()
+  end
+
+  --- Drop a demand that is no longer needed (its parent finished or went away). Its
+  -- open batches are returned so the caller can stop them; its holds are let go.
+  -- @tparam table demand
+  -- @treturn {table...} batches to stop: { node, item, tag }
+  function book.drop(demand)
+    local stop = {}
+    for tag, batch in pairs(demand.batches) do
+      if not batch.untagged then
+        stop[#stop + 1] = { node = batch.node, item = demand.item, tag = tag }
+      end
+    end
+    book.demands[demand.id] = nil
+    book.holds[demand.id] = nil
+    changed()
+    return stop
   end
 
   --- Not now: say why (shown in the order list).
@@ -411,17 +569,22 @@ function craftnet_book.new(options)
   -- Players
   ---------------------------------------------------------------------------
 
-  -- An order by id, or the level demand with that id.
+  -- An order by id (its whole chain), or a refill by its demand's id (with its chain).
   local function demands_of(id)
     local order = book.orders[id]
-    if order then
-      return order, { book.demands[order.demand] }
-    end
     local demand = book.demands[id]
-    if demand and demand.target then
-      return nil, { demand }
+    if not order and not (demand and demand.target) then
+      return nil, nil
     end
-    return nil, nil
+    local root = order and order.id or id
+    local list = {}
+    for _, each in pairs(book.demands) do
+      if craftnet_book.root_of(each) == root then
+        list[#list + 1] = each
+      end
+    end
+    table.sort(list, function(a, b) return a.id < b.id end)
+    return order, list
   end
 
   --- Cancel an order (or a refill). Open batches are returned so the caller can stop
@@ -447,9 +610,12 @@ function craftnet_book.new(options)
       end
       demand.batches = {}
       demand.state = "cancelled"
+      book.release_holds(demand.id)
       if demand.target then
         book.demands[demand.id] = nil
         book.levels[demand.item] = nil
+      elseif not demand.order then
+        book.demands[demand.id] = nil -- a part of a chain: nothing to show any more
       end
     end
     if order then
@@ -494,6 +660,38 @@ function craftnet_book.new(options)
       order.reason = note
     end
     changed()
+  end
+
+  --- An order's whole chain for the status view: the root demand first, then each
+  -- demand's children under it, depth first.
+  -- @tparam number id order id (or a refill's demand id)
+  -- @treturn[1] table { order?, rows = { { id, item, label, depth, want?, made, state,
+  --   reason?, nodes, held = { [item] = n } } }, log }
+  -- @treturn[2] nil
+  -- @treturn[2] string why not
+  function book.tree(id)
+    local order = book.orders[id]
+    local root = book.demands[order and order.demand or id]
+    if not root then
+      return nil, "no order #" .. tostring(id)
+    end
+    local rows = {}
+    local function add(demand, depth)
+      local nodes = {}
+      for _, batch in pairs(demand.batches) do
+        nodes[#nodes + 1] = batch.node
+      end
+      table.sort(nodes)
+      rows[#rows + 1] = { id = demand.id, item = demand.item, label = demand.label,
+        depth = depth, want = demand.want or demand.target, made = book.made(demand),
+        state = demand.state, reason = demand.reason, nodes = nodes,
+        held = copy(book.holds[demand.id] or {}) }
+      for _, child in ipairs(book.children(demand.id)) do
+        add(child, depth + 1)
+      end
+    end
+    add(root, 0)
+    return { order = copy(order), rows = rows, log = copy(order and order.log or {}) }
   end
 
   --- Orders and refills for the list, newest first.
@@ -550,7 +748,12 @@ function craftnet_book.new(options)
       local is_old = time - (order.finished or 0) > craftnet_book.DONE_MS
       if index > craftnet_book.KEEP_DONE or is_old then
         book.orders[order.id] = nil
-        book.demands[order.demand or -1] = nil
+        for id, demand in pairs(book.demands) do
+          if craftnet_book.root_of(demand) == order.id then
+            book.demands[id] = nil
+            book.holds[id] = nil
+          end
+        end
         changed()
       end
     end
@@ -564,7 +767,7 @@ function craftnet_book.new(options)
   -- @treturn table
   function book.state()
     return { next_id = book.next_id, orders = copy(book.orders), demands = copy(book.demands),
-      levels = copy(book.levels) }
+      levels = copy(book.levels), holds = copy(book.holds) }
   end
 
   --- Saved: clear the change flags.
@@ -606,6 +809,11 @@ function craftnet_book.new(options)
     for item, id in pairs(type(state.levels) == "table" and state.levels or {}) do
       if type(item) == "string" and book.demands[id] then
         book.levels[item] = id
+      end
+    end
+    for id, items in pairs(type(state.holds) == "table" and state.holds or {}) do
+      if book.demands[id] and type(items) == "table" then
+        book.holds[id] = copy(items)
       end
     end
   end

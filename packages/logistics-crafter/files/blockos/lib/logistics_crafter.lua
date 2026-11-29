@@ -162,11 +162,12 @@ function logistics_crafter.new(options)
 
   --- What the controller learns from each report.
   function crafter.summary()
-    local list, needs = {}, {}
+    local list, needs, makes = {}, {}, {}
     for item, recipe in pairs(recipes) do
       if recipe.is_ready then
         list[#list + 1] = item
         needs[item] = logistics_recipes.ingredients(recipe)
+        makes[item] = recipe.makes or 1
       end
     end
     table.sort(list)
@@ -181,7 +182,7 @@ function logistics_crafter.new(options)
     -- needs: what one run takes, so the controller only asks when it can be made.
     -- claims: this crafter asks for work itself (CraftNet), so it is never pushed jobs;
     -- units: its machines and how busy they are (the capability map).
-    return { recipes = list, needs = needs, jobs = jobs, claims = true,
+    return { recipes = list, needs = needs, makes = makes, jobs = jobs, claims = true,
       units = crafter.units() }
   end
 
