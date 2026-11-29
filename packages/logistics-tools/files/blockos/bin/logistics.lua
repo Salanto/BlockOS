@@ -15,7 +15,7 @@
 --                                      nearest depot to this computer, by GPS)
 --   logistics depots                   the depots, nearest first
 --   logistics map                      the network map, with item moves animated
---   logistics board <peripheral> [wall|list|craftnet|auto] | off
+--   logistics board <peripheral> [wall|list|craftnet|master|auto] | off
 --                                      a board on a monitor or Display Link: the wall
 --                                      (whole network, animated) on big monitors, else
 --                                      the list of levels
@@ -71,7 +71,7 @@ local function print_usage()
   print("       logistics storage filter <chest> <item...> | clear")
   print("       logistics storage hold <chest> on | off")
   print("       logistics request <item> [count] [output chest | here]")
-  print("       logistics board <peripheral> [wall|list|craftnet|auto] | off")
+  print("       logistics board <peripheral> [wall|list|craftnet|master|auto] | off")
   print("       logistics sound note|sound|file <value> [volume] | test")
   print("       logistics react add <item> <target> <side> | remove <item> | list")
   print("       logistics levels import <node>")
@@ -171,7 +171,7 @@ local function show_alerts(connection)
   end
 end
 
-local BOARD_STYLES = { auto = true, wall = true, list = true, craftnet = true }
+local BOARD_STYLES = { auto = true, wall = true, list = true, craftnet = true, master = true }
 
 local function set_board(name, style)
   if not (blockos.user and blockos.user.is_admin) then
@@ -193,7 +193,8 @@ local function set_board(name, style)
     blockos.config.set("blockos.logistics.board_style", style)
   end
   ui.print("Board shown on " .. name .. ".", "ok")
-  ui.print("A big monitor shows the wall (the whole network); 'list' for levels only.", "dim")
+  ui.print("A big monitor shows the wall (the whole network); 'list' for levels only,", "dim")
+  ui.print("'master' for nodes, levels, CraftNet and alerts on one screen.", "dim")
 end
 
 local SOUND_KINDS = { note = true, sound = true, file = true }

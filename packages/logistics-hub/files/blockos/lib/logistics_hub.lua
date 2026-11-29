@@ -451,6 +451,8 @@ function logistics_hub.new(options)
         age = math.floor(now - entry.seen),
         is_stale = is_stale(entry),
         pos = entry.report.pos,
+        kind = entry.report.kind,
+        load = entry.report.crafting and entry.report.crafting.load or nil,
       }
     end
     return rows

@@ -6,7 +6,8 @@
 -- * Draws a board on a monitor or Create Display Link when the
 --   `blockos.logistics.board` setting names one (`logistics board <name>`): the wall
 --   (the whole network, animated) on a big monitor, else the list of levels; style
---   "craftnet": orders and every crafting machine (logistics_craftnet_board).
+--   "craftnet": orders and every crafting machine (logistics_craftnet_board); "master":
+--   nodes, levels, CraftNet and alerts on one screen (logistics_master_board).
 -- * Reactions: redstone outputs that stay on while an item is low, e.g. to run
 --   a farm until it is refilled (`logistics react ...`).
 --
@@ -222,6 +223,19 @@ local function run(ctx)
     craftnet.board.frame()
   end
 
+  -- The master board (style "master" on a monitor): the whole network on one screen.
+  local master = nil -- { name, board } while it is shown
+  local function draw_master(board, connection, data)
+    if not (master and master.name == board) then
+      master = { name = board,
+        board = import("logistics_master_board").new(peripheral.wrap(board)) }
+    end
+    master.board.set_data({ status = data, nodes = connection.call("nodes") or {},
+      capabilities = connection.call("capabilities") or { nodes = {} },
+      orders = connection.call("orders") or {}, alerts = connection.call("alerts") or {} })
+    master.board.frame()
+  end
+
   local function draw_board(connection, data)
     local board = config.get("blockos.logistics.board")
     if not board or board == "" then
@@ -234,6 +248,12 @@ local function run(ctx)
       draw_craftnet(board, connection)
       return
     end
+    if style == "master" and peripheral.hasType(board, logistics_board.MONITOR_TYPE) then
+      wall = nil
+      draw_master(board, connection, data)
+      return
+    end
+    master = nil
     if craftnet then
       craftnet.board.close()
       craftnet = nil

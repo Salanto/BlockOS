@@ -76,4 +76,36 @@ return function(t)
     t.eq(fsx.read_table(book).next_id, 11)
     fs.delete(root)
   end)
+  t.it("the master board shows nodes, levels, CraftNet and alerts", function()
+    local import = t.fresh_import()
+    local data = {
+      status = { title = "Logistics Base", rows = {
+        { item = "minecraft:iron_ingot", label = "Iron Ingot", count = 3, limit = 64,
+          is_low = true } } },
+      nodes = {
+        { name = "store-a", kind = "storage", items = 120 },
+        { name = "craft-a", kind = "crafting", items = 4, load = 0.9, is_stale = true },
+      },
+      capabilities = { craftable = 12, nodes = {}, totals = {
+        ["@me"] = { slots = 4, busy = 1 }, ["@smelt"] = { slots = 8, busy = 0 } } },
+      orders = DATA.orders,
+      alerts = { { item = "minecraft:iron_ingot", label = "Iron Ingot", count = 3,
+        is_low = true } },
+    }
+    for _, size in ipairs({ { 61, 26 }, { 29, 26 } }) do
+      local screen = window.create(term.current(), 1, 1, size[1], size[2], false)
+      local board = import("logistics_master_board").new(screen)
+      board.set_data(data)
+      t.ok(board.frame())
+      local text = read_lines(screen)
+      t.ok(text:find("Logistics Base", 1, true), text)
+      t.ok(text:find("store-a storage", 1, true), "each node with its kind")
+      t.ok(text:find("x craft-a crafting", 1, true), "offline is marked, not only coloured")
+      t.ok(text:find("craft-a crafting 90%", 1, true), "and its crafting load")
+      t.ok(text:find("! Iron Ingot 3/64", 1, true), "low levels are marked")
+      t.ok(text:find("@me 1/4 busy", 1, true), "every unit kind, the ME system too")
+      t.ok(text:find("#40 Piston", 1, true), "open orders")
+      t.ok(text:find("low Iron Ingot 3", 1, true), "the latest alerts")
+    end
+  end)
 end

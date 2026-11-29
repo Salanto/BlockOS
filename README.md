@@ -487,6 +487,11 @@ uses its own stock for ingredients, so CraftNet reserves nothing for it; keep he
 hold chests outside the ME system. AE2 cannot be told to cancel a job: a cancelled batch is
 only no longer followed.
 
+**The master board.** `logistics board <monitor> master` shows the whole network on one
+screen: every node with its kind and crafting load, the watched levels (low ones first),
+CraftNet's open orders with every unit kind's busy/slots (`@me` included) and the latest
+alerts. Side by side on a wide monitor, stacked on a narrow one.
+
 **Words.** A *node* is a computer with its own storage cable. A *chest role* says what a
 block is for (storage, input, output, port, machine, recycle, ignore); a *machine block* is
 one with the machine role. A *unit* takes runs: a station, a cell, a producer (a workbench

@@ -289,7 +289,7 @@ config.define("blockos.logistics.board", {
 })
 config.define("blockos.logistics.board_style", {
   description = "Board on a monitor: auto (the wall when it fits, else the list), wall, list"
-    .. " or craftnet (orders and crafting machines).",
+    .. ", craftnet (orders and crafting machines) or master (the whole network).",
   default = "auto",
   type = "string",
 })
