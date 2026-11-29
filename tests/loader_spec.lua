@@ -81,4 +81,34 @@ return function(t)
     t.eq(root, nil)
     t.ok(note:find("recovery"))
   end)
+  -- The loader with a disk that refuses new files while `is_full()` says so.
+  local function loader_on_full_disk(mode, is_full)
+    local full_fs = setmetatable({
+      open = function(path, how)
+        if is_full() and (how == "wb" or how == "w" or how == "ab") then
+          return nil, "Out of space"
+        end
+        return fs.open(path, how)
+      end,
+    }, { __index = fs })
+    local env = setmetatable({ fs = full_fs }, { __index = _ENV })
+    local chunk = assert(loadfile(fs.combine(t.repo, LOADER), nil, env))
+    return chunk(mode, t.sandbox)
+  end
+
+  t.it("a full disk never stops the boot: the rollback copy makes room", function()
+    make_tree("/blockos", "current")
+    make_tree("/blockos.old", "old")
+    local old = t.sandbox .. "/blockos.old"
+    local root = loader_on_full_disk("--select-root", function() return fs.exists(old) end)
+    t.eq(root, t.sandbox .. "/blockos", "boots what is installed")
+    t.ok(not fs.exists(old), "the previous version went to make room")
+    t.eq(t.read(t.sandbox .. "/etc/blockos/bootcount"), "1", "then the count was written")
+  end)
+
+  t.it("a disk too full even for the boot count still boots", function()
+    make_tree("/blockos", "current")
+    local root = loader_on_full_disk("--select-root", function() return true end)
+    t.eq(root, t.sandbox .. "/blockos")
+  end)
 end

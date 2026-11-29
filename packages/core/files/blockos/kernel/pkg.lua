@@ -22,7 +22,9 @@ local paths = import("paths")
 
 local pkg = {}
 
-local SPACE_MARGIN_BYTES = 4096
+-- Room left after an install: the log, settings and boot count still have to fit (a full
+-- disk once stopped the boot).
+local SPACE_MARGIN_BYTES = 32768
 
 -- Versions, the package format and the sources are their own modules; pkg offers their
 -- functions too, so callers use pkg alone.
@@ -383,10 +385,20 @@ local function check_exclusive(manifests)
   return true
 end
 
+-- CC's computer disk counts every file as at least this many bytes, however small: a tree
+-- of a few hundred small files takes much more than its contents.
+local MINIMUM_FILE_BYTES = 500
+
 local function check_space(tree, root)
   local needed = SPACE_MARGIN_BYTES
-  for _, file in pairs(tree) do
-    needed = needed + (file.content and #file.content or fs.getSize(file.copy_from))
+  local dirs = {}
+  for path, file in pairs(tree) do
+    local size = file.content and #file.content or fs.getSize(file.copy_from)
+    needed = needed + math.max(size, MINIMUM_FILE_BYTES)
+    dirs[fs.getDir(path)] = true
+  end
+  for _ in pairs(dirs) do
+    needed = needed + MINIMUM_FILE_BYTES
   end
   -- Space held by the old copy and any old staging is freed during the install.
   local parent = fs.getDir(root)
@@ -547,6 +559,12 @@ function pkg.apply(new_packages, options)
   write_missing_files(outside)
   clear_upgrade_state()
   reset_bootcount()
+  -- A tight disk keeps no rollback copy: room for the log and settings matters more.
+  local parent = fs.getDir(root)
+  if fs.getFreeSpace(parent == "" and "/" or parent) < SPACE_MARGIN_BYTES
+    and fs.exists(previous) then
+    fs.delete(previous)
+  end
   return true
 end
 

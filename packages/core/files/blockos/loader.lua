@@ -38,18 +38,41 @@ local function read_file(path)
   return data
 end
 
+-- A full disk must never stop the boot: that would leave the user at a plain shell. When
+-- a write fails, the rollback copy goes first to make room; if even that is not enough the
+-- write is skipped (returns false) and the boot goes on without it.
 local function write_file(path, data)
-  local dir = fs.getDir(path)
-  if not fs.exists(dir) then
-    fs.makeDir(dir)
+  local function attempt()
+    local dir = fs.getDir(path)
+    if not fs.exists(dir) then
+      fs.makeDir(dir)
+    end
+    local handle = fs.open(path .. ".tmp", "wb")
+    if not handle then
+      return false
+    end
+    handle.write(data)
+    handle.close()
+    if fs.exists(path) then
+      fs.delete(path)
+    end
+    fs.move(path .. ".tmp", path)
+    return true
   end
-  local handle = fs.open(path .. ".tmp", "wb")
-  handle.write(data)
-  handle.close()
-  if fs.exists(path) then
-    fs.delete(path)
+  local ok, done = pcall(attempt)
+  if ok and done then
+    return true
   end
-  fs.move(path .. ".tmp", path)
+  pcall(fs.delete, path .. ".tmp")
+  if fs.exists(PREVIOUS) then
+    pcall(fs.delete, PREVIOUS) -- the disk is full: the rollback copy goes
+    ok, done = pcall(attempt)
+    if ok and done then
+      return true
+    end
+    pcall(fs.delete, path .. ".tmp")
+  end
+  return false
 end
 
 local function delete_if_exists(path)
@@ -108,12 +131,17 @@ local function recover_interrupted_swap()
 end
 
 local function roll_back()
-  write_file(STATE_FILE, "rollback")
+  -- Writing the state may have freed room by deleting the previous version.
+  if not write_file(STATE_FILE, "rollback") or not has_previous_version() then
+    delete_if_exists(STATE_FILE)
+    return false
+  end
   delete_if_exists(STAGING)
   fs.move(ROOT, STAGING)
   fs.move(PREVIOUS, ROOT)
   fs.move(STAGING, PREVIOUS)
   delete_if_exists(STATE_FILE)
+  return true
 end
 
 -- The kernel resets the counter once the login screen is up, so the count is the
@@ -128,8 +156,10 @@ local function select_root()
       .. "or delete " .. BOOTCOUNT_FILE .. " and reboot to try again."
   end
   if failures == ROLLBACK_AT_FAILURE then
-    roll_back()
-    return ROOT, "BlockOS failed to start 3 times; rolled back to the previous version."
+    if roll_back() then
+      return ROOT, "BlockOS failed to start 3 times; rolled back to the previous version."
+    end
+    return ROOT, "BlockOS failed to start 3 times; no previous version to roll back to."
   end
   return ROOT
 end
@@ -179,7 +209,11 @@ if mode == "--recover" then
   return
 end
 
-local root, note = select_root()
+-- Choosing the version must not fail either: whatever goes wrong here, boot what is there.
+local selected, root, note = pcall(select_root)
+if not selected then
+  root, note = ROOT, "loader: " .. tostring(root)
+end
 if mode == "--select-root" then
   return root, note
 end
