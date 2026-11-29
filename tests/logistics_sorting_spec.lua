@@ -417,4 +417,30 @@ return function(t)
     with_rules(inventories, { storage_b = { filter = { "iron" }, hold = true } })
     t.eq(sorting.tidy(inventories), 0, "a hold chest is never filled by tidy")
   end)
+  t.it("a node with empty storage marks its port with an item from its input", function()
+    local import = t.fresh_import()
+    local chests = {
+      storage_empty = { size = 4, slots = {} },
+      pickup = { size = 4, slots = { [1] = { name = "dirt", count = 5 } } },
+      port = { size = 4, slots = {} },
+    }
+    local inventory = import("storage_sources/inventory")
+    inventory.peripheral = fake_network(chests)
+    local logistics = import("logistics")
+    local config = logistics.normalise_node({})
+    logistics.set_storage(config, "pickup", "input")
+    logistics.set_storage(config, "port", "port")
+    local _, _, _, inventories = import("logistics_sources").read_all({ inventory },
+      function(handle) return logistics.role_of(config, handle) end)
+    local marked = assert(import("logistics_sorting").push_marker(inventories, "port"))
+    t.eq(marked.item, "dirt", "taken from the input: storage is empty")
+    t.eq(count_in(chests.port, "dirt"), 1)
+    chests.pickup.slots = {}
+    _, _, _, inventories = import("logistics_sources").read_all({ inventory },
+      function(handle) return logistics.role_of(config, handle) end)
+    chests.port.slots = {}
+    local none, err = import("logistics_sorting").push_marker(inventories, "port")
+    t.eq(none, nil)
+    t.ok(err:find("nothing in its chests", 1, true), err)
+  end)
 end

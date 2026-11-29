@@ -224,10 +224,20 @@ local function run(ctx)
     for _, handle in ipairs(ports.check(name, hub.nodes[name].report.blocks)) do
       defer(function()
         local main, err = ports.pair(name, handle, proxy)
+        -- A port that does not pair is a notice here (an alert in a domain), with what to do.
+        local notice = "logistics_port_" .. name .. "/" .. handle
         if main then
           log.info("port %s/%s is %s on the main cable", name, handle, main)
+          import("notices").clear(notice)
         else
           log.warn("pairing port %s/%s: %s", name, handle, tostring(err))
+          local text = tostring(err):find("nothing in its chests", 1, true)
+            and ("The port of " .. name .. " cannot be paired: it has nothing to use as a"
+              .. " marker. Put any item into one of its chests.")
+            or ("The port of " .. name .. " is not paired yet: " .. tostring(err))
+          if not tostring(err):find("crossing right now", 1, true) then
+            import("notices").set(notice, text, "warn")
+          end
         end
       end)
     end

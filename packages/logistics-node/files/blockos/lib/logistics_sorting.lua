@@ -542,7 +542,21 @@ function logistics_sorting.push_marker(inventories, port_handle, on_move)
       end
     end
   end
-  return nil, "nothing in storage to mark the port with"
+  -- Empty storage (everything went to filtered chests elsewhere): an input or output
+  -- chest of the node will do as well.
+  for _, block in ipairs(inventories) do
+    local is_other = block.role == "input" or block.role == "output"
+    if is_other and block.source == port.source and can_move(block.source) then
+      local ok, slots = pcall(block.source.list, block.handle)
+      for _, stack in pairs(ok and slots or {}) do
+        local item = logistics.item_key(stack)
+        if take_from(block, port, item, 1, on_move) > 0 then
+          return { item = item }
+        end
+      end
+    end
+  end
+  return nil, "nothing in its chests to mark the port with"
 end
 
 return logistics_sorting
