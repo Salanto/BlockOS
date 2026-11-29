@@ -346,7 +346,7 @@ return function(t)
     local twins = {}
     local totals, blocks, _, inventories = sources.read_all({ inventory }, nil, { twins = twins })
     t.eq(totals.iron.count, 60, "the double chest once, the look-alike and the single too")
-    t.eq(blocks, 3)
+    t.eq(blocks, 4, "left, other, single and the empty out (no roles yet); not right")
     t.eq(twins.right, "left", "the probe found the second half")
     t.eq(twins.other, false, "a chest that only looks the same is its own")
     t.eq(double.slots[1].count, 20, "the probe put its item back")
