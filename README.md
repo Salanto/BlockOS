@@ -313,6 +313,14 @@ there is more than one, under the plain item that counts them all. Watching or
 requesting the plain item means any variant; a variant's row means exactly that one. A
 taught recipe remembers the exact variant it saw go into the machine.
 
+**Machine pictures.** Machines get a small picture that moves while they work, for boards and
+the logistics screens (CraftNet). The pictures come one package per mod, so a computer only
+installs the mods it shows: `machine-icons` (the library, vanilla machines and a gear for
+anything unknown) plus `machine-icons-create`, `-thermal`, `-ie`, `-enderio`, `-ae2`,
+`-foregoing`, `-botania`, `-mystical`, `-exnihilo`, `-draconic`, `-ars`, `-hostilenet`,
+`-cyclic` or `-silentgear`. A machine's picture is found by its cell kind or by the block
+it is (`thermal:machine_pulverizer`). The drawings are made by `tools/machine_icons.py`.
+
 **Chest roles.** Every chest has a role, set in the **Storage** tab (or
 `logistics storage role <chest> <role>`):
 

@@ -123,6 +123,30 @@ function pixels.sprite(canvas, x, y, rows, palette)
   end
 end
 
+--- How many colours the busiest cell of a picture needs ("." counts as what is behind).
+-- A cell shows two at most, so a picture needing more would come out broken.
+-- @tparam {string...} rows Letters, any size in whole cells (2 dots wide, 3 high).
+-- @treturn number
+function pixels.colours_per_cell(rows)
+  local most = 0
+  for cell_y = 0, math.floor(#rows / 3) - 1 do
+    for cell_x = 0, math.floor(#rows[1] / 2) - 1 do
+      local seen, count = {}, 0
+      for dy = 1, 3 do
+        for dx = 1, 2 do
+          local x = cell_x * 2 + dx
+          local letter = rows[cell_y * 3 + dy]:sub(x, x)
+          if not seen[letter] then
+            seen[letter], count = true, count + 1
+          end
+        end
+      end
+      most = math.max(most, count)
+    end
+  end
+  return most
+end
+
 -- A 3x5 dot font for the large clock: digits and ":".
 local DIGITS = {
   ["0"] = { "###", "#.#", "#.#", "#.#", "###" },
