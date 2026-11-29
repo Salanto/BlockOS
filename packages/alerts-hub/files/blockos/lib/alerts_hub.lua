@@ -442,18 +442,10 @@ function alerts_hub.new(options)
     }
   end
 
-  -- One alert sits in the active list, the queues and the history at once, and
-  -- textutils.serialise refuses a table that appears twice: each place gets a copy.
-  local function copy(alert)
-    local copied = {}
-    for field, value in pairs(alert) do
-      copied[field] = value
-    end
-    return copied
-  end
-
   --- What has to survive a restart: active alerts (with how long ago each was sent,
   -- since the clock starts again), the queues and the history.
+  -- One alert sits in the active list, the queues and the history at once, and
+  -- textutils.serialise refuses a table that appears twice: each place gets a copy.
   -- @treturn table
   function hub.state()
     local now = alerts_hub.env.clock()
