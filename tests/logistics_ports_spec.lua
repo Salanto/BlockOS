@@ -234,13 +234,13 @@ return function(t)
   t.it("a node is storage, combined or crafting by its chests and crafter", function()
     local w = setup()
     t.eq(w.node_a.kind(), "storage")
-    w.node_a.crafter = {}
+    w.node_a.crafter = { summary = function() return {} end }
     t.eq(w.node_a.kind(), "combined")
     local _, api_for = new_world()
     local machines_only = new_node(api_for("a"), { chest_1 = "machine", chest_2 = "port" },
       function() return 0 end)
     machines_only.round()
-    machines_only.crafter = {}
+    machines_only.crafter = { summary = function() return { claims = true } end }
     t.eq(machines_only.kind(), "crafting")
     t.eq(machines_only.report().kind, "crafting", "nodes say what they are")
   end)
@@ -271,12 +271,15 @@ return function(t)
     w.ports.pair("a", "chest_2", w.node_a.proxy())
     w.ports.pair("b", "chest_2", w.node_b.proxy())
     w.report()
+    -- The pairing markers may still be in the ports.
+    local before, before_b = count(w.chests.a_port, "iron"), count(w.chests.b_port, "iron")
     w.chests.a_port[9] = { name = "iron", count = 5 }
     local result = assert(w.ports.transfer(w.hub.nodes.a, w.hub.nodes.b, "iron", 5, nil,
       { deposit = true }))
     t.eq(result.moved, 5)
-    t.eq(count(w.chests.a_port, "iron"), 0)
-    t.eq(count(w.chests.b_port, "iron"), 5, "left in b's port for its next round to sort")
+    t.eq(count(w.chests.a_port, "iron"), before)
+    t.eq(count(w.chests.b_port, "iron") - before_b, 5,
+      "left in b's port for its next round to sort")
     t.eq(count(w.chests.b_out, "iron"), 0)
   end)
 

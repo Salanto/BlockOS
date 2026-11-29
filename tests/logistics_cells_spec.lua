@@ -33,14 +33,17 @@ return function(t)
     end
     function node.retrieve(block)
       local box = block == "out" and world.outbox or world.inbox
+      local moved = 0
       for item, count in pairs(box) do
         world.store[item] = (world.store[item] or 0) + count
+        moved = moved + count
       end
       if block == "out" then
         world.outbox = {}
       else
         world.inbox = {}
       end
+      return moved
     end
     world.node = node
     -- The machines: raw iron -> ingot; 4 sand + 1 red dye -> 8 red concrete powder.

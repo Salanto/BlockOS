@@ -161,7 +161,8 @@ function logistics_cells.new(options)
   local function state_of(name)
     local state = cells.state[name]
     if not state then
-      state = { inside = {}, slots = 1, stalls = 0, pending = {}, fetched_at = {} }
+      state = { inside = {}, slots = 1, stalls = 0, pending = {},
+        fetched_at = setmetatable({}, { __mode = "k" }) } -- [job] = { [input] = clock }
       cells.state[name] = state
     end
     return state
@@ -268,10 +269,12 @@ function logistics_cells.new(options)
         pending[input] = (pending[input] or 0) + (result and result.moved or 0)
         missing = recipe.inputs[input] - pending[input]
       end
-      local last = state.fetched_at[job]
+      local asked = state.fetched_at[job] or {}
+      state.fetched_at[job] = asked
+      local last = asked[input]
       local fetch_due = not last or clock() - last >= logistics_cells.FETCH_RETRY_SECONDS
       if missing > 0 and options.fetch and fetch_due then
-        state.fetched_at[job] = clock()
+        asked[input] = clock()
         local result = options.fetch(input, missing, def.inbox, job.tag)
         pending[input] = (pending[input] or 0) + (result and result.moved or 0)
         missing = recipe.inputs[input] - pending[input]
