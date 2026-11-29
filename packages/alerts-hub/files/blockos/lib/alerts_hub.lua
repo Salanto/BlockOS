@@ -17,7 +17,9 @@
 --
 -- Every channel has its own queue, sent one alert per SPACING_SECONDS (webhooks have
 -- rate limits). A failed delivery is retried after RETRY_SECONDS, MAX_ATTEMPTS times.
--- The channels are saved; active alerts and the history live in memory.
+-- The channels are saved with the config. Active alerts, the queues and the history are
+-- the hub's state (hub.state, hub.restore; the service saves it on `changed`): after a
+-- restart a problem raised before it is still resolved, and queued sends still go out.
 -- @module alerts_hub
 
 local rpc = import("rpc")
@@ -140,6 +142,7 @@ end
 --   config   { channels = { [name] = channel } }, saved by `save`
 --   save     function() -> true | nil, err
 --   wake     function() called when an alert was queued (starts the delivery loop)
+--   changed  function() called when active alerts, queues or history changed (save them)
 -- @treturn table hub
 function alerts_hub.new(options)
   local kinds = options.kinds or {}
@@ -147,6 +150,7 @@ function alerts_hub.new(options)
   config.channels = config.channels or {}
   local save = options.save or function() return true end
   local wake = options.wake or function() end
+  local changed = options.changed or function() end
 
   local hub = {
     active = {}, -- [source/key] = { alert, sent_at }
@@ -235,6 +239,7 @@ function alerts_hub.new(options)
         queued = queued + 1
       end
     end
+    changed()
     if queued > 0 then
       wake()
     end
@@ -267,6 +272,7 @@ function alerts_hub.new(options)
     local now = alerts_hub.env.clock()
     if ok then
       table.remove(status.queue, 1)
+      changed()
       status.sent = status.sent + 1
       status.last_error = nil
       status.next_at = now + alerts_hub.SPACING_SECONDS
@@ -278,6 +284,7 @@ function alerts_hub.new(options)
     if entry.attempts >= alerts_hub.MAX_ATTEMPTS then
       table.remove(status.queue, 1)
       status.dropped = status.dropped + 1
+      changed()
     end
     status.next_at = now + alerts_hub.RETRY_SECONDS
   end
@@ -433,6 +440,51 @@ function alerts_hub.new(options)
       active = hub.active_list(),
       history = hub.history,
     }
+  end
+
+  --- What has to survive a restart: active alerts (with how long ago each was sent,
+  -- since the clock starts again), the queues and the history.
+  -- @treturn table
+  function hub.state()
+    local now = alerts_hub.env.clock()
+    local active = {}
+    for key, entry in pairs(hub.active) do
+      active[key] = { alert = entry.alert, age = now - entry.sent_at }
+    end
+    local queues = {}
+    for name, status in pairs(hub.status) do
+      if status.queue[1] then
+        queues[name] = status.queue
+      end
+    end
+    return { active = active, queues = queues, history = hub.history }
+  end
+
+  --- Take back a saved state (at start). Queues of channels that are gone are dropped.
+  -- @tparam table saved From hub.state.
+  function hub.restore(saved)
+    if type(saved) ~= "table" then
+      return
+    end
+    local now = alerts_hub.env.clock()
+    for key, entry in pairs(type(saved.active) == "table" and saved.active or {}) do
+      if type(entry) == "table" and type(entry.alert) == "table" then
+        hub.active[key] = { alert = entry.alert, sent_at = now - (tonumber(entry.age) or 0) }
+      end
+    end
+    local waiting = false
+    for name, queue in pairs(type(saved.queues) == "table" and saved.queues or {}) do
+      if config.channels[name] and type(queue) == "table" then
+        status_of(name).queue = queue
+        waiting = waiting or queue[1] ~= nil
+      end
+    end
+    if type(saved.history) == "table" then
+      hub.history = saved.history
+    end
+    if waiting then
+      wake()
+    end
   end
 
   return hub

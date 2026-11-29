@@ -6,9 +6,14 @@
 -- A failing channel is a problem of this computer (a notice with a level), so it goes
 -- out as an alert through the other channels. In a domain the controller raises this
 -- computer's problems (see dc_alerts); without one the hub raises them itself.
+--
+-- Active alerts, the queues and the history are saved to /etc/blockos/alerts-hub.state
+-- whenever they change, so a restart neither forgets open problems nor queued sends.
 
 -- Queued when an alert waits to be sent, so the delivery loop wakes up.
 local WAKE_EVENT = "blockos_alerts_queued"
+-- The hub's state (see alerts_hub.state).
+local STATE_FILE = "etc/blockos/alerts-hub.state"
 
 local function run(ctx)
   local rpc = import("rpc")
@@ -29,12 +34,20 @@ local function run(ctx)
   end
 
   local kinds = alerts_hub.load_kinds()
-  local hub = alerts_hub.new({
+  local state_path = paths.top(STATE_FILE)
+  local hub
+  hub = alerts_hub.new({
     kinds = kinds,
     config = config,
     save = save,
     wake = function() os.queueEvent(WAKE_EVENT) end,
+    changed = function()
+      if not pcall(fsx.write_table, state_path, hub.state()) then
+        ctx.log.warn("could not save the open alerts (is the disk full?)")
+      end
+    end,
   })
+  hub.restore(fsx.read_table(state_path))
   ctx.log.info("channel kinds: %s", table.concat(hub.kind_names(), ", "))
 
   local ok, err = import("discovery").advertise(alerts.SERVICE_TYPE, alerts.PROTOCOL)
@@ -118,6 +131,7 @@ local function run(ctx)
     return result, raise_error
   end
 
+  update_notice() -- alerts still open from before a restart
   parallel.waitForAll(
     function() rpc.serve(alerts.PROTOCOL, handlers) end,
     listen,

@@ -208,6 +208,10 @@ end
 
 alerts.SYSTEM = "system"
 alerts.MAX_PROBLEMS = 16
+--- Seconds before a sender tries again when no hub could be found.
+alerts.RESEND_SECONDS = 30
+--- Alerts a sender keeps while the hub cannot be reached (the oldest go first).
+alerts.MAX_OUTBOX = 50
 local SEND_EVENT = "blockos_alerts_send"
 
 --- A sender that raises alerts from its own loop, so the caller (an rpc handler, a
@@ -226,19 +230,34 @@ function alerts.sender(raise)
   -- @tparam table fields See alerts.alert.
   function sender.raise(fields)
     outbox[#outbox + 1] = fields
+    if #outbox > alerts.MAX_OUTBOX then
+      table.remove(outbox, 1)
+    end
     os.queueEvent(SEND_EVENT)
   end
 
-  --- Send queued alerts forever (run it next to the service's other loops).
+  --- Send queued alerts forever (run it next to the service's other loops). An alert
+  -- that cannot go out because no hub is found waits and is sent again; one that is
+  -- not a valid alert, or whose raise fails outright, is dropped.
   function sender.run()
     while true do
-      local fields = table.remove(outbox, 1)
-      if fields then
-        pcall(raise, fields)
-      else
+      local fields = outbox[1]
+      if not fields then
         os.pullEvent(SEND_EVENT)
+      else
+        local ran, sent = pcall(raise, fields)
+        if not ran or sent or not alerts.event(fields) then
+          table.remove(outbox, 1)
+        else
+          sleep(alerts.RESEND_SECONDS)
+        end
       end
     end
+  end
+
+  --- How many alerts wait to be sent.
+  function sender.waiting()
+    return #outbox
   end
 
   return sender
@@ -294,6 +313,19 @@ function alerts.problem_tracker(raise)
   -- @tparam string host
   function tracker.forget(host)
     known[host] = nil
+  end
+
+  --- What the tracker knows, to save it (a controller restart must not forget which
+  -- problems are open, or they are never resolved).
+  -- @treturn table [host] = { [key] = { level, text, source } }
+  function tracker.state()
+    return known
+  end
+
+  --- Take back a saved state.
+  -- @tparam table saved From tracker.state.
+  function tracker.restore(saved)
+    known = type(saved) == "table" and saved or {}
   end
 
   return tracker
