@@ -161,7 +161,10 @@ function logistics_sorting.sort_inputs(inventories, on_move, skip_ports, away)
   local failures = {}
   local options = { away = away, sent = {} }
   for _, input in ipairs(inventories) do
-    local is_input = input.role == "input" or (input.role == "port" and not skip_ports)
+    -- A port with items just sent away this round waits: the controller carries them off
+    -- right after (or, if it cannot, the next round sorts them here).
+    local is_port = input.role == "port" and not skip_ports and next(options.sent) == nil
+    local is_input = input.role == "input" or is_port
     if is_input and can_move(input.source) then
       local ok, slots = pcall(input.source.list, input.handle)
       if not ok then
