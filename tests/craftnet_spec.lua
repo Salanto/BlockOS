@@ -623,6 +623,34 @@ return function(t)
     t.eq(answer.order, nil)
   end)
 
+  t.it("the preview lists the steps, what is left and what it uses up", function()
+    local hub, world = chain_hub()
+    local preview = hub.preview(PISTON, 2)
+    t.eq(#preview.steps, 2)
+    t.eq(preview.steps[1].item, PLANKS, "ingredients first")
+    t.eq(preview.steps[1].runs, 2)
+    t.eq(preview.steps[1].count, 8)
+    t.eq(preview.steps[1].node, "workshop")
+    t.eq(preview.steps[1].needs[LOG], 1, "what one batch takes")
+    t.eq(preview.steps[2].item, PISTON)
+    t.eq(preview.left[LOG], 48)
+    t.eq(preview.left[COBBLE], 91)
+    t.eq(#preview.used_up, 0, "nothing runs out")
+
+    -- Exactly the planks it needs are in stock: they run out, but logs make more.
+    world.stock[PLANKS], world.stock[COBBLE] = 6, 8
+    world.report()
+    local tight = hub.preview(PISTON, 2)
+    t.eq(#tight.steps, 1, "no planks to make")
+    local by_item = {}
+    for _, entry in ipairs(tight.used_up) do
+      by_item[entry.item] = entry
+    end
+    t.eq(by_item[PLANKS].count, 6)
+    t.eq(by_item[PLANKS].can_make, 200, "50 logs make 200 planks: no need to worry")
+    t.eq(by_item[COBBLE].can_make, 0, "nothing makes cobblestone: a player should be told")
+  end)
+
   t.it("the order tree shows each part, and the order keeps a short log", function()
     local hub, world = chain_hub()
     local placed = assert(hub.order(PISTON, 2))

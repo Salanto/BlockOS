@@ -334,6 +334,16 @@ local function show_preview(preview)
   if not preview.ok then
     ui.print("  missing (nothing makes it): " .. list_counts(preview.missing), "warn")
   end
+  -- Running out matters only when nothing can make more (older hubs send no used_up).
+  for _, entry in ipairs(preview.used_up or {}) do
+    if entry.can_make > 0 then
+      ui.print(string.format("  uses all %d %s (%d more can be made)", entry.count, entry.item,
+        entry.can_make), "dim")
+    else
+      ui.print(string.format("  uses all %d %s: nothing here makes more", entry.count,
+        entry.item), "warn")
+    end
+  end
 end
 
 -- An order's chain, indented by depth, then its log.

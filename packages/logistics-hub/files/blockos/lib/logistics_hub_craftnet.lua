@@ -516,15 +516,43 @@ function logistics_hub_craftnet.attach(hub, internal)
     end
   end
 
+  -- How many of an item could still be made from what is left (`left(item)`), following
+  -- recipes down at most a few levels. Nothing is changed.
+  local function makeable(item, left, visible, depth)
+    local name, needs, makes = recipe_for(item, visible)
+    if not name or depth > 3 then
+      return 0
+    end
+    local runs = math.huge
+    for ingredient, per_run in pairs(needs) do
+      if per_run > 0 then
+        local have = left(ingredient) + makeable(ingredient, left, visible, depth + 1)
+        runs = math.min(runs, math.floor(have / per_run))
+      end
+    end
+    if runs == math.huge then
+      return 0
+    end
+    return runs * makes
+  end
+
   --- What an order would take: what gets made, what comes out of stock, what is missing.
   -- Nothing is reserved; it is an estimate from stock as it is now.
   -- @tparam string item
   -- @tparam number count
   -- @tparam[opt] function visible
-  -- @treturn table { make = { [item] = n }, use = { [item] = n }, missing = { [item] = n },
-  --   ok }
+  -- @treturn table
+  --   make, use, missing  [item] = n: made, taken from stock, nothing makes it
+  --   ok                  nothing is missing
+  --   steps               what gets made, ingredients first: { item, count, runs, makes, node,
+  --                       kind?, needs = { [item] = per run } }
+  --   left                [item] = free stock after the order, for every item it uses
+  --   used_up             { { item, count, can_make } }: items the order empties, and how many
+  --                       more the network could still make from what is left (0: nothing
+  --                       here makes more; a player should be told)
   function hub.preview(item, count, visible)
     local free, make, use, missing = {}, {}, {}, {}
+    local steps, step_of = {}, {}
     local function stock(each)
       if free[each] == nil then
         free[each] = hub.free_stock(each, visible)
@@ -555,9 +583,37 @@ function logistics_hub_craftnet.attach(hub, internal)
         need(ingredient, per_run * runs, path, depth + 1)
       end
       path[each] = nil
+      -- After its ingredients: the list reads in the order things get made.
+      local step = step_of[each]
+      if step then
+        step.runs, step.count = step.runs + runs, step.count + runs * makes
+      else
+        local crafting = crafting_of(name)
+        step = { item = each, count = runs * makes, runs = runs, makes = makes, node = name,
+          kind = crafting and crafting.kinds and crafting.kinds[each] or nil, needs = {} }
+        for ingredient, per_run in pairs(needs) do
+          step.needs[ingredient] = per_run -- its own copy: the report's table stays the node's
+        end
+        step_of[each] = step
+        steps[#steps + 1] = step
+      end
     end
     craft(item, count, {}, 0)
-    return { make = make, use = use, missing = missing, ok = next(missing) == nil }
+    local left, used_up = {}, {}
+    -- What is left: the preview's count where it looked, else free stock as it is.
+    local function after(each)
+      return free[each] ~= nil and free[each] or hub.free_stock(each, visible)
+    end
+    for each, taken in pairs(use) do
+      left[each] = free[each]
+      if free[each] <= 0 then
+        used_up[#used_up + 1] = { item = each, count = taken,
+          can_make = makeable(each, after, visible, 0) }
+      end
+    end
+    table.sort(used_up, function(a, b) return a.item < b.item end)
+    return { make = make, use = use, missing = missing, ok = next(missing) == nil,
+      steps = steps, left = left, used_up = used_up }
   end
 
   --- An order's chain, with each part's state and why it waits, and its log.
