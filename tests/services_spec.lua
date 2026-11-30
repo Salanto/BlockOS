@@ -59,6 +59,40 @@ return function(t)
     t.ok(scheduler:is_running("survivor"))
   end)
 
+  t.it("deferred tasks start later, one per turn, in order; slow starts are reported", function()
+    local import = t.fresh_import()
+    local scheduler = import("scheduler").new()
+    local services = import("services")
+    services.init(scheduler)
+    local ran, timed = {}, {}
+    scheduler:set_deferred(true)
+    scheduler:set_on_started(function(name, seconds) timed[name] = seconds end)
+    for _, name in ipairs({ "first", "second", "killed" }) do
+      scheduler:spawn(name, function()
+        ran[#ran + 1] = name
+        while true do
+          os.pullEvent("wanted")
+          ran[#ran + 1] = name .. "+"
+        end
+      end)
+    end
+    t.eq(#ran, 0, "nothing runs at spawn time (the login screen goes first)")
+    t.ok(services.is_starting())
+    scheduler:dispatch(event("wanted"))
+    t.eq(#ran, 0, "tasks that have not started get no events")
+    scheduler:kill("killed")
+    scheduler:dispatch(event("blockos_task_start"))
+    t.eq(table.concat(ran, ","), "first", "one task per turn")
+    scheduler:dispatch(event("blockos_task_start"))
+    t.eq(table.concat(ran, ","), "first,second")
+    scheduler:dispatch(event("blockos_task_start"))
+    t.eq(#ran, 2, "a task killed before it started never runs")
+    t.ok(not services.is_starting())
+    t.ok(timed.first and timed.second and not timed.killed, "each first run is timed")
+    scheduler:dispatch(event("wanted"))
+    t.eq(#ran, 4, "started tasks get events again")
+  end)
+
   t.it("services start in dependency order", function()
     local _, services = new_manager()
     local started = {}

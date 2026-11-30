@@ -15,12 +15,16 @@
 local Scheduler = {}
 Scheduler.__index = Scheduler
 
+--- The event that starts deferred tasks, one per event (see Scheduler:set_deferred).
+local START_EVENT = "blockos_task_start"
+
 --- Create an empty scheduler.
 -- @treturn Scheduler
 local function new()
   local self = setmetatable({}, Scheduler)
   self.tasks = {}
   self.hooks = {}
+  self.pending = {} -- deferred tasks not started yet, in spawn order
   return self
 end
 
@@ -70,7 +74,40 @@ local function resume(self, task, ...)
   end
 end
 
---- Start a task. It runs immediately until its first yield.
+-- Ask for the next deferred start (once: a start event already queued covers it).
+local function queue_start(self)
+  if not self.start_queued and #self.pending > 0 then
+    self.start_queued = true
+    os.queueEvent(START_EVENT)
+  end
+end
+
+--- Start tasks spawned from now on at a later turn of the scheduler, one per turn, instead
+-- of right away. The kernel uses it at boot: whatever a service does before its first
+-- yield (reading a large directory, scanning disks) then runs after the login screen is
+-- up, and the screen keeps taking keys between services.
+-- @tparam boolean is_deferred
+function Scheduler:set_deferred(is_deferred)
+  self.deferred = is_deferred
+end
+
+--- Called as on_started(name, seconds) after a task's first run, with the computer time
+-- it took before yielding (the kernel logs slow ones).
+-- @tparam function fn
+function Scheduler:set_on_started(fn)
+  self.on_started = fn
+end
+
+-- First run of a task, timed.
+local function start(self, task)
+  local started = os.clock()
+  resume(self, task)
+  if self.on_started then
+    self.on_started(task.name, os.clock() - started)
+  end
+end
+
+--- Start a task. It runs immediately until its first yield (deferred: at a later turn).
 -- @tparam string name Unique task name.
 -- @tparam function fn The task body.
 -- @tparam[opt] function on_exit Called as on_exit(ok, err) when the task
@@ -81,7 +118,27 @@ function Scheduler:spawn(name, fn, on_exit)
   end
   local task = { name = name, coroutine = coroutine.create(fn), on_exit = on_exit }
   self.tasks[name] = task
-  resume(self, task)
+  if self.deferred then
+    task.is_pending = true
+    self.pending[#self.pending + 1] = task
+    queue_start(self)
+    return
+  end
+  start(self, task)
+end
+
+-- The next deferred task: started now, and the next start asked for.
+local function start_next(self)
+  self.start_queued = false
+  local task = table.remove(self.pending, 1)
+  while task and task.is_dead do -- killed before it started
+    task = table.remove(self.pending, 1)
+  end
+  if task then
+    task.is_pending = nil
+    start(self, task)
+  end
+  queue_start(self)
 end
 
 --- Stop a task without calling its exit callback.
@@ -115,6 +172,10 @@ function Scheduler:dispatch(event)
   if event[1] == "terminate" then
     return
   end
+  if event[1] == START_EVENT then
+    start_next(self)
+    return
+  end
   for _, hook in ipairs(self.hooks) do
     hook(table.unpack(event, 1, event.n))
   end
@@ -126,7 +187,7 @@ function Scheduler:dispatch(event)
   end
   for _, task in ipairs(waiting) do
     local wants_event = task.filter == nil or task.filter == event[1]
-    if not task.is_dead and wants_event then
+    if not task.is_dead and not task.is_pending and wants_event then
       resume(self, task, table.unpack(event, 1, event.n))
     end
   end

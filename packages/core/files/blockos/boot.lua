@@ -89,6 +89,13 @@ end
 log.info("kernel", "BlockOS %s booting from %s on a %s %s", blockos.version, root,
   blockos.device.is_advanced() and "advanced" or "basic", blockos.device.kind())
 
+-- Say so at once: until the login screen is up, the rom's prompt above would look like a
+-- shell that ignores typing (and people reboot it, which counts as a failed boot).
+pcall(function()
+  blockos.ui.clear()
+  blockos.ui.print("BlockOS " .. blockos.version .. " is starting...", "dim")
+end)
+
 add_bin_to_path(env.shell)
 -- The boot shell, so services can start a shell with BlockOS's path and aliases (the remote
 -- shell of remote admin uses it as the new shell's parent).
@@ -98,6 +105,16 @@ if env.multishell then
 end
 
 local scheduler = import("scheduler").new()
+-- Services start once the login screen is drawn, one per scheduler turn: what a service
+-- does before its first yield (a domain controller reading its directory) never holds the
+-- screen back, and a slow one is named in the log.
+local SLOW_START_SECONDS = 1
+scheduler:set_deferred(true)
+scheduler:set_on_started(function(name, seconds)
+  if seconds >= SLOW_START_SECONDS then
+    log.warn("kernel", "%s took %.1f s before it first waited (slow start)", name, seconds)
+  end
+end)
 blockos.services.init(scheduler)
 blockos.services.load(fs.combine(root, "services"))
 blockos.services.start_all()

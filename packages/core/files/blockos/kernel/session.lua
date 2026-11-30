@@ -184,11 +184,32 @@ local function draw_login_screen(message)
   return { x = x, y = y, width = field_width }
 end
 
+-- Seconds a login waits for services that have not started yet.
+local SERVICES_WAIT_SECONDS = 60
+
+-- Services start after the login screen is up; the domain's accounts come with one of
+-- them (domain-client), so a quick login waits until they all ran once.
+local function wait_for_services(fields)
+  local services = import("services")
+  if not services.is_starting() then
+    return
+  end
+  if fields then
+    ui.text_at(fields.x, fields.y + 3, ui.fit("Starting services...", fields.width), "dim",
+      "panel")
+  end
+  local deadline = os.clock() + SERVICES_WAIT_SECONDS
+  while services.is_starting() and os.clock() < deadline do
+    sleep(0.2)
+  end
+end
+
 -- Returns the user record, or false and a message; raises on Ctrl+T.
 local function ask_credentials(fields)
   local name = ui.field_prompt(fields.x, fields.y, fields.width, "Username ")
   local password = ui.field_prompt(fields.x, fields.y + 1, fields.width, "Password ",
     { mask = "*" })
+  wait_for_services(fields)
   local user, err = auth.login(name, password)
   if not user then
     return false, err

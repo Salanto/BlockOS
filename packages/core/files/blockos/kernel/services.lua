@@ -218,6 +218,13 @@ end
 
 --- Connect the manager to a scheduler. Must be called before starting services.
 -- @tparam Scheduler new_scheduler
+--- Are services still waiting for their first run? At boot they start after the login
+-- screen is drawn; a login waits for them (domain-client adds the domain accounts).
+-- @treturn boolean
+function services.is_starting()
+  return scheduler ~= nil and scheduler.pending ~= nil and #scheduler.pending > 0
+end
+
 function services.init(new_scheduler)
   scheduler = new_scheduler
   restart_timers = {}
