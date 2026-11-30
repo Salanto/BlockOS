@@ -26,6 +26,7 @@ local logistics = import("logistics")
 local logistics_recipes = import("logistics_recipes")
 local logistics_cells = import("logistics_cells")
 local logistics_scan = import("logistics_scan")
+local logistics_known = import("logistics_known")
 -- The ME crafting unit, when logistics-me is installed.
 local has_me, logistics_me = pcall(import, "logistics_me")
 
@@ -132,6 +133,7 @@ function logistics_crafter.new(options)
       return nil, "no recipe for " .. tostring(item)
     end
     recipes[item] = nil
+    crafter.refresh_known() -- a known machine's own recipe comes back
     return options.save()
   end
 
@@ -156,7 +158,94 @@ function logistics_crafter.new(options)
       end
     end
     groups[name] = stations
+    crafter.refresh_known()
     return options.save()
+  end
+
+  ---------------------------------------------------------------------------
+  -- Known machines: groups that make their kind's recipes without any setup
+  ---------------------------------------------------------------------------
+
+  -- The kind and slot layout of a group: from the block it was scanned as, else from its
+  -- first block's name ("minecraft:furnace_3").
+  local function kind_of(stations)
+    local first = stations[1] and stations[1][1]
+    local block = stations.block or (first and logistics_scan.block_id(first))
+    local layout = logistics_scan.LAYOUTS[block or ""]
+    if layout and #(stations[1] or {}) == 1 then
+      return layout.kind, layout
+    end
+    return nil
+  end
+
+  --- Does any group make recipes by its kind (so the hub's library matters here)?
+  function crafter.has_known()
+    for _, stations in pairs(groups) do
+      if kind_of(stations) then
+        return true
+      end
+    end
+    return false
+  end
+
+  -- A step recipe for one library recipe on a group: inputs into the input slot (fuel into
+  -- the fuel slot), wait for the batch, take back only the output slot.
+  local function known_recipe(name, layout, def)
+    local inputs = {}
+    for item in pairs(def.inputs) do
+      inputs[#inputs + 1] = item
+    end
+    table.sort(inputs)
+    local steps = {}
+    for _, item in ipairs(inputs) do
+      local is_fuel = logistics_scan.FUELS[item] and layout.fuel
+      steps[#steps + 1] = { kind = "supply", item = item, count = def.inputs[item],
+        to = "@" .. name, slot = is_fuel and layout.fuel or layout.input }
+    end
+    steps[#steps + 1] = { kind = "wait", item = def.item, count = def.makes or 1, at = "@" .. name,
+      timeout = def.timeout }
+    steps[#steps + 1] = { kind = "retrieve", from = "@" .. name, slot = layout.output }
+    local clean = logistics_recipes.clean({ item = def.item, makes = def.makes, steps = steps })
+    if clean then
+      clean.from_known, clean.kind = true, layout.kind
+    end
+    return clean
+  end
+
+  --- Give every group of known machines the recipes of its kind: the hub's library first,
+  -- then the built-in ones. A recipe the node has already (taught, or a cell's) wins; these
+  -- are made again whenever groups or the library change, and never saved.
+  function crafter.refresh_known()
+    for item, recipe in pairs(recipes) do
+      if recipe.from_known then
+        recipes[item] = nil
+      end
+    end
+    local names = {}
+    for name in pairs(groups) do
+      names[#names + 1] = name
+    end
+    table.sort(names)
+    for _, name in ipairs(names) do
+      local kind, layout = kind_of(groups[name])
+      if kind then
+        local defs = {}
+        for _, def in pairs(crafter.library_recipes or {}) do
+          if def.kind == kind then
+            defs[#defs + 1] = def
+          end
+        end
+        table.sort(defs, function(a, b) return a.item < b.item end)
+        for _, def in ipairs(logistics_known.recipes(kind)) do
+          defs[#defs + 1] = def
+        end
+        for _, def in ipairs(defs) do
+          if not recipes[def.item] then
+            recipes[def.item] = known_recipe(name, layout, def)
+          end
+        end
+      end
+    end
   end
 
   -- The crafter's jobs the ME system runs.
@@ -249,7 +338,8 @@ function logistics_crafter.new(options)
   -- @tparam table library { version, recipes = { [item] = { item, makes, kind, inputs } } }
   function crafter.set_library(library)
     for item, recipe in pairs(recipes) do
-      if recipe.from_library then
+      -- Cells take the library first; known machines fill in after (refresh_known).
+      if recipe.from_library or recipe.from_known then
         recipes[item] = nil
       end
     end
@@ -277,6 +367,8 @@ function logistics_crafter.new(options)
       end
     end
     crafter.library_version = library.version
+    crafter.library_recipes = type(library.recipes) == "table" and library.recipes or {}
+    crafter.refresh_known()
   end
 
   -- The crafter's jobs whose recipe runs in a cell, oldest first.
@@ -300,7 +392,7 @@ function logistics_crafter.new(options)
         needs[item] = logistics_recipes.ingredients(recipe)
         makes[item] = recipe.makes or 1
         local def = recipe.cell and cell_defs[recipe.cell]
-        kinds[item] = def and def.kind or (recipe.me and logistics_me.UNIT) or nil
+        kinds[item] = def and def.kind or recipe.kind or (recipe.me and logistics_me.UNIT) or nil
       end
     end
     table.sort(list)
@@ -704,7 +796,7 @@ function logistics_crafter.new(options)
   local function run_retrieve(job, recipe, run, step)
     local block = resolve(run, step.from)
     local before = logistics.count_of(node.contents(block) or {}, recipe.item)
-    if node.retrieve(block) == nil then
+    if node.retrieve(block, step.slot) == nil then
       job.note = "the results cannot leave " .. tostring(block) .. " yet"
       return -- counted once they really leave
     end
@@ -1029,6 +1121,7 @@ function logistics_crafter.new(options)
     return true
   end
 
+  crafter.refresh_known()
   return crafter
 end
 

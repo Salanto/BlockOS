@@ -414,12 +414,21 @@ function logistics_sorting.to_recycle(inventories, item, count, from_handle, on_
   return nil, "no block called " .. tostring(from_handle)
 end
 
+-- Only the given slot of a listing (or the whole listing).
+local function only_slot(slots, slot)
+  if not slot then
+    return slots
+  end
+  return { [slot] = slots[slot] }
+end
+
 --- Move everything out of one block into storage (crafting results, or what is left
 -- after a failed attempt).
+-- @tparam[opt] number slot Only this slot (a furnace's output).
 -- @treturn[1] number Items moved.
 -- @treturn[2] nil
 -- @treturn[2] string error message
-function logistics_sorting.empty_block(inventories, handle, on_move)
+function logistics_sorting.empty_block(inventories, handle, on_move, slot)
   local block = nil
   for _, inventory in ipairs(inventories) do
     if inventory.handle == handle and can_move(inventory.source) then
@@ -434,8 +443,8 @@ function logistics_sorting.empty_block(inventories, handle, on_move)
     return nil, tostring(slots)
   end
   local moved = 0
-  for slot, stack in pairs(slots) do
-    local _, err = sort_slot(inventories, block, slot, stack, logistics_sorting.MAX_MOVES,
+  for each, stack in pairs(only_slot(slots, slot)) do
+    local _, err = sort_slot(inventories, block, each, stack, logistics_sorting.MAX_MOVES,
       function(from, to, item, count)
         moved = moved + count
         if on_move then
@@ -487,7 +496,7 @@ end
 -- @treturn[1] table { moved, items = { [item] = count }, port }
 -- @treturn[2] nil
 -- @treturn[2] string error message
-function logistics_sorting.block_to_port(inventories, handle, port_handle, on_move)
+function logistics_sorting.block_to_port(inventories, handle, port_handle, on_move, slot)
   local block = nil
   for _, inventory in ipairs(inventories) do
     if inventory.handle == handle and can_move(inventory.source) then
@@ -506,8 +515,8 @@ function logistics_sorting.block_to_port(inventories, handle, port_handle, on_mo
     return nil, tostring(slots)
   end
   local items, moved = {}, 0
-  for slot, stack in pairs(slots) do
-    local pushed, count = pcall(block.source.push, block.handle, port.handle, slot)
+  for each, stack in pairs(only_slot(slots, slot)) do
+    local pushed, count = pcall(block.source.push, block.handle, port.handle, each)
     if pushed and (count or 0) > 0 then
       local key = logistics.item_key(stack)
       items[key] = (items[key] or 0) + count

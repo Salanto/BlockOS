@@ -261,6 +261,147 @@ return function(t)
     t.eq(recipe.steps[3].timeout, 120, "three times until the last one")
   end)
 
+  -- Furnaces with real slots (1 input, 2 fuel, 3 output) that smelt one item per tick while
+  -- they have fuel (one coal: 8 items).
+  local function furnace_world(store)
+    local furnaces = {}
+    local node, retrieved = {}, {}
+    local function furnace(handle)
+      furnaces[handle] = furnaces[handle] or { {}, {}, {}, burn = 0 }
+      return furnaces[handle]
+    end
+    function node.stored(item)
+      return store[item] or 0
+    end
+    function node.supply(item, count, to, slot)
+      local moved = math.min(count, store[item] or 0)
+      store[item] = (store[item] or 0) - moved
+      local box = furnace(to)[slot or 1]
+      box[item] = (box[item] or 0) + moved
+      return { moved = moved }
+    end
+    function node.contents(handle)
+      local items = {}
+      for slot = 1, 3 do
+        for item, count in pairs(furnace(handle)[slot]) do
+          if count > 0 then
+            items[item] = (items[item] or 0) + count
+          end
+        end
+      end
+      return items
+    end
+    function node.retrieve(handle, slot)
+      retrieved[#retrieved + 1] = { handle = handle, slot = slot }
+      local moved = 0
+      for each = 1, 3 do
+        if not slot or slot == each then
+          for item, count in pairs(furnace(handle)[each]) do
+            store[item] = (store[item] or 0) + count
+            moved = moved + count
+          end
+          furnace(handle)[each] = {}
+        end
+      end
+      return moved
+    end
+    function node.machines()
+      local list = {}
+      for handle in pairs(furnaces) do
+        list[#list + 1] = handle
+      end
+      return list
+    end
+    local world = { node = node, store = store, now = 0, retrieved = retrieved,
+      furnaces = furnaces }
+    function world.smelt(results)
+      for _, f in pairs(furnaces) do
+        for input, count in pairs(f[1]) do
+          if count > 0 and results[input] then
+            if f.burn == 0 and (f[2]["minecraft:coal"] or 0) > 0 then
+              f[2]["minecraft:coal"] = f[2]["minecraft:coal"] - 1
+              f.burn = 8
+            end
+            if f.burn > 0 then
+              f[1][input], f.burn = count - 1, f.burn - 1
+              f[3][results[input]] = (f[3][results[input]] or 0) + 1
+            end
+          end
+        end
+      end
+    end
+    return world
+  end
+
+  t.it("a group of furnaces makes the built-in recipes with no setup, output slot only", function()
+    local RAW, INGOT, COAL = "minecraft:raw_iron", "minecraft:iron_ingot", "minecraft:coal"
+    local world = furnace_world({ [RAW] = 20, [COAL] = 5 })
+    local crafter = t.fresh_import()("logistics_crafter").new({
+      node = world.node,
+      recipes = {},
+      groups = { furnaces = { { "minecraft:furnace_1" }, { "minecraft:furnace_2" },
+        block = "minecraft:furnace" } },
+      save = function() return true end,
+      clock = function() return world.now end,
+    })
+    local recipe = crafter.recipe(INGOT)
+    t.ok(recipe and recipe.from_known and recipe.is_ready, "furnaces smelt iron without a recipe")
+    t.eq(crafter.summary().kinds[INGOT], "@smelt")
+    t.eq(recipe.makes, 8, "a batch of 8: one coal smelts 8")
+    t.eq(recipe.steps[#recipe.steps].slot, 3, "only the output slot is taken back")
+    t.ok(crafter.recipe("minecraft:glass"), "a furnace smelts sand too")
+    t.eq(crafter.free()[INGOT].runs, 2, "one run per free furnace")
+    assert(crafter.start(INGOT, 16))
+    for _ = 1, 40 do
+      crafter.tick()
+      world.smelt({ [RAW] = INGOT })
+      world.now = world.now + 1
+    end
+    t.eq(world.store[INGOT], 16)
+    t.eq(world.store[RAW], 4)
+    t.eq(world.store[COAL], 3)
+    t.eq(crafter.history[1].state, "done")
+    local output_only = 0
+    for _, call in ipairs(world.retrieved) do
+      if call.slot == 3 then
+        output_only = output_only + 1
+      end
+    end
+    t.eq(output_only, 2, "each run took back only its output slot")
+  end)
+
+  t.it("blast furnaces and smokers know their own; the library and taught ones win", function()
+    local import = t.fresh_import()
+    local crafter = import("logistics_crafter").new({
+      node = furnace_world({}).node,
+      recipes = {},
+      groups = {
+        blasts = { { "minecraft:blast_furnace_1" }, block = "minecraft:blast_furnace" },
+        smokers = { { "minecraft:smoker_1" } }, -- made by hand: the kind comes from the name
+      },
+      save = function() return true end,
+      clock = function() return 0 end,
+    })
+    t.ok(crafter.recipe("minecraft:iron_ingot"), "a blast furnace smelts ores")
+    t.eq(crafter.recipe("minecraft:glass"), nil, "but not sand")
+    t.ok(crafter.recipe("minecraft:cooked_beef"), "a smoker cooks food")
+    t.eq(crafter.summary().kinds["minecraft:cooked_beef"], "@smoke")
+    crafter.set_library({ version = 2, recipes = {
+      ["minecraft:iron_ingot"] = { item = "minecraft:iron_ingot", makes = 4, kind = "@blast",
+        inputs = { ["minecraft:raw_iron"] = 4, ["minecraft:charcoal"] = 1 } },
+    } })
+    t.eq(crafter.recipe("minecraft:iron_ingot").makes, 4, "the library replaces a built-in one")
+    assert(crafter.set_recipe({ item = "minecraft:iron_ingot", makes = 1, steps = {
+      { kind = "supply", item = "minecraft:raw_iron", count = 1, to = "minecraft:blast_furnace_1" },
+      { kind = "wait", item = "minecraft:iron_ingot", count = 1, at = "minecraft:blast_furnace_1" },
+      { kind = "retrieve", from = "minecraft:blast_furnace_1" },
+    } }))
+    crafter.refresh_known()
+    t.eq(crafter.recipe("minecraft:iron_ingot").makes, 1, "a taught recipe wins")
+    assert(crafter.forget("minecraft:iron_ingot"))
+    t.eq(crafter.recipe("minecraft:iron_ingot").makes, 4, "forgetting it brings the known one back")
+  end)
+
   -- A hub with one crafting node whose report lists a brass recipe.
   local function crafting_hub(jobs)
     local import = t.fresh_import()

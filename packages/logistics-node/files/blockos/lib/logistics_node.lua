@@ -538,13 +538,15 @@ function logistics_node.new(options)
   --- Empty a block: into storage, or (a crafting-only node) through the port to a home
   -- storage node. Returns how many left the block, also when the trip home must be
   -- tried again (they wait in the port, see node.flush_port).
-  function node.retrieve(handle)
+  -- @tparam string handle
+  -- @tparam[opt] number slot Only this slot (a furnace's output), else every slot.
+  function node.retrieve(handle, slot)
     if node.has_storage() then
       return node.lock.exclusive(logistics_sorting.empty_block, node.inventories, handle,
-        record_move)
+        record_move, slot)
     end
     local result, err = node.lock.exclusive(logistics_sorting.block_to_port, node.inventories,
-      handle, nil, record_move)
+      handle, nil, record_move, slot)
     if not result then
       return nil, err
     end

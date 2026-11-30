@@ -13,12 +13,13 @@
 
 local logistics_scan = {}
 
---- Slot layouts of well-known blocks: input, fuel and output slot (1-based, as CC counts).
-local FURNACE = { input = 1, fuel = 2, output = 3 }
+--- Slot layouts of well-known blocks: input, fuel and output slot (1-based, as CC counts),
+-- and the machine kind (the machine-icons kind, as the library names it): a group of these
+-- makes its kind's recipes without any setup (logistics_known).
 logistics_scan.LAYOUTS = {
-  ["minecraft:furnace"] = FURNACE,
-  ["minecraft:blast_furnace"] = FURNACE,
-  ["minecraft:smoker"] = FURNACE,
+  ["minecraft:furnace"] = { input = 1, fuel = 2, output = 3, kind = "@smelt" },
+  ["minecraft:blast_furnace"] = { input = 1, fuel = 2, output = 3, kind = "@blast" },
+  ["minecraft:smoker"] = { input = 1, fuel = 2, output = 3, kind = "@smoke" },
 }
 
 --- Items that go into a fuel slot.

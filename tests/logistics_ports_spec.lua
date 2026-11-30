@@ -302,6 +302,8 @@ return function(t)
     local roles = { chest_1 = "machine", chest_2 = "port", chest_3 = "storage" }
     local node = new_node(api_for("b"), roles, function() return 0 end)
     node.round()
+    t.eq(node.retrieve("chest_1", 2), 0, "only slot 2 (empty): the dirt in slot 1 stays")
+    t.eq(count(chests.b_store, "dirt"), 8)
     local moved = assert(node.retrieve("chest_1"))
     t.eq(moved, 8, "the machine block emptied")
     t.eq(count(chests.b_out, "dirt"), 8, "into the storage chest")

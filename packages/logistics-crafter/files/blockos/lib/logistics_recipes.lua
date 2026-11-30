@@ -71,7 +71,8 @@ function logistics_recipes.clean_step(step)
   if not is_block(step.from) then
     return nil, "retrieve needs the block to empty"
   end
-  return { kind = "retrieve", from = step.from }
+  -- slot: only that slot (a furnace's output), so unfinished input and fuel stay in.
+  return { kind = "retrieve", from = step.from, slot = positive(step.slot) }
 end
 
 --- Check a whole recipe and clean it.
@@ -288,6 +289,9 @@ function logistics_recipes.describe_step(step)
   elseif step.kind == "wait" then
     return string.format("wait for %d %s in %s (%ds)", step.count, step.item, step.at,
       step.timeout)
+  end
+  if step.slot then
+    return string.format("retrieve slot %d of %s", step.slot, step.from)
   end
   return "retrieve everything from " .. step.from
 end

@@ -29,10 +29,11 @@ local function run(ctx)
   local cells_file = logistics.persisted(cells_path, {})
   local recipes, groups, cells = recipes_file.state, groups_file.state, cells_file.state
   local function save()
-    -- Library and ME recipes come back by themselves after a restart: not saved here.
+    -- Library, known-machine and ME recipes come back by themselves after a restart: not
+    -- saved here.
     local own = {}
     for item, recipe in pairs(recipes) do
-      if not recipe.from_library and not recipe.me then
+      if not recipe.from_library and not recipe.from_known and not recipe.me then
         own[item] = recipe
       end
     end
@@ -79,7 +80,8 @@ local function run(ctx)
     local free = crafter.free()
     -- With nothing to offer it still asks now and then while it has cells: the answer
     -- carries the library's version, and library recipes may give its cells work.
-    local wants_library = next(crafter.cells) ~= nil and (crafter.library_version == nil
+    local wants_library = (next(crafter.cells) ~= nil or crafter.has_known())
+      and (crafter.library_version == nil
       or not library_checked or os.clock() - library_checked > 60)
     if next(free) == nil and not wants_library then
       return logistics_crafter.CLAIM_SECONDS
