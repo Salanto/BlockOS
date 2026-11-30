@@ -296,6 +296,18 @@ return function(t)
     t.eq(#sent, 2, "but not every round")
   end)
 
+  t.it("a node with storage empties a machine block into its storage", function()
+    local chests, api_for = new_world()
+    -- chest_1 is a machine holding 8 dirt (a result), chest_3 the storage it goes to.
+    local roles = { chest_1 = "machine", chest_2 = "port", chest_3 = "storage" }
+    local node = new_node(api_for("b"), roles, function() return 0 end)
+    node.round()
+    local moved = assert(node.retrieve("chest_1"))
+    t.eq(moved, 8, "the machine block emptied")
+    t.eq(count(chests.b_out, "dirt"), 8, "into the storage chest")
+    t.eq(count(chests.b_store, "dirt"), 0)
+  end)
+
   t.it("a deposit crossing starts in one port and ends in the other", function()
     local w = setup()
     w.ports.pair("a", "chest_2", w.node_a.proxy())

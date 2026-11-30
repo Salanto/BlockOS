@@ -120,6 +120,7 @@ local function send_away(inventories, input, slot, stack, on_move, sent)
 end
 
 local function sort_slot(inventories, input, slot, stack, moves_left, on_move, options)
+  options = options or {} -- emptying a machine block passes none
   local remaining = stack.count
   local moves = 0
   local key = logistics.item_key(stack)
