@@ -968,8 +968,10 @@ function logistics_crafter.new(options)
     end
     -- peak: the most of each item seen in a block (an item whose count never went down
     -- stays in the machine); last: the latest look.
+    -- first: when each item first went into each block (a chain's in-between item goes
+    -- into the first machine as something new, then into the next).
     crafter.teaching = { item = item, before = before, supplies = {}, order = {},
-      started = clock(), peak = peak, last = {} }
+      started = clock(), peak = peak, last = {}, first = {} }
     return machines
   end
 
@@ -1009,6 +1011,8 @@ function logistics_crafter.new(options)
           if not seen[item] then
             -- The order the player put things in (a furnace wants its input first).
             teaching.order[#teaching.order + 1] = { block = block, item = item }
+            teaching.first[block] = teaching.first[block] or {}
+            teaching.first[block][item] = clock()
           end
           if added > (seen[item] or 0) then
             teaching.changed_at = clock()
@@ -1042,16 +1046,84 @@ function logistics_crafter.new(options)
     return keeps
   end
 
-  --- Stop watching and save the draft recipe.
+  -- A chain: an item that turned up in one machine (beside what went in), left it, and went
+  -- into another. It is the first machine's product and the next one's ingredient.
+  -- @treturn table|nil { item, from, count, seconds }
+  local function find_chain(teaching)
+    for from, items in pairs(teaching.supplies) do
+      for item, count in pairs(items) do
+        local others, started = false, nil
+        for other, _ in pairs(items) do
+          if other ~= item then
+            others = true
+            local at = teaching.first[from][other]
+            started = started and math.min(started, at) or at
+          end
+        end
+        local first_here = teaching.first[from][item]
+        local now_there = (teaching.last[from] or {})[item] or 0
+        local left_it = now_there < ((teaching.peak[from] or {})[item] or 0)
+        for to, later in pairs(teaching.supplies) do
+          local first_there = to ~= from and later[item] and teaching.first[to][item]
+          if others and left_it and first_there and first_here < first_there then
+            return { item = item, from = from, count = count, seconds = first_here - started }
+          end
+        end
+      end
+    end
+    return nil
+  end
+
+  -- Split a chain off the teaching: the first machine's recipe for the in-between item;
+  -- what is left is the recipe for what was taught.
+  local function split_chain(teaching, chain)
+    local supplies, order = {}, {}
+    for item, count in pairs(teaching.supplies[chain.from]) do
+      if item ~= chain.item then
+        supplies[item] = count
+      end
+    end
+    local rest = {}
+    for _, entry in ipairs(teaching.order) do
+      if entry.block == chain.from then
+        if entry.item ~= chain.item then
+          order[#order + 1] = entry
+        end
+      else
+        rest[#rest + 1] = entry
+      end
+    end
+    teaching.supplies[chain.from], teaching.order = nil, rest
+    return logistics_recipes.draft(chain.item, { supplies = { [chain.from] = supplies },
+      order = order, result = { block = chain.from, count = chain.count,
+        seconds = chain.seconds } })
+  end
+
+  --- Stop watching and save the draft recipe. A chain (something made in one machine and
+  -- carried to the next) gives two recipes: the second result is the first machine's.
+  -- @treturn[1] table the recipe for what was taught
+  -- @treturn[1] table|nil the recipe for the in-between item, when it was a chain
+  -- @treturn[2] nil
+  -- @treturn[2] string why not
   function crafter.teach_finish()
     local teaching = crafter.teach_poll()
     crafter.teaching = nil
     if not teaching then
       return nil, "not teaching"
     end
+    local chain = find_chain(teaching)
+    local first_step = chain and split_chain(teaching, chain) or nil
     local draft, err = logistics_recipes.draft(teaching.item, teaching)
     if not draft then
       return nil, err
+    end
+    if first_step then
+      logistics_scan.fill_slots(first_step, groups)
+      local saved, save_error = crafter.set_recipe(first_step)
+      if not saved then
+        return nil, save_error
+      end
+      first_step = saved
     end
     -- What stays in the machine is no ingredient: no supply step for it.
     local keeps = kept_items(teaching, logistics_recipes.blocks(draft))
@@ -1073,7 +1145,11 @@ function logistics_crafter.new(options)
       draft.retries, draft.scrap = old.retries, old.scrap
       draft.keeps = draft.keeps or old.keeps
     end
-    return crafter.set_recipe(draft)
+    local saved, save_error = crafter.set_recipe(draft)
+    if not saved then
+      return nil, save_error
+    end
+    return saved, first_step
   end
 
   function crafter.teach_cancel()
@@ -1207,6 +1283,46 @@ function logistics_crafter.new(options)
   function crafter.cell_teach_cancel()
     crafter.cell_teaching = nil
     return true
+  end
+
+  --- Which machines here could make an item, by kind: the library's and the built-in
+  -- recipes say which kinds make it (for "show me once": the machine to pick first).
+  -- @tparam string item
+  -- @treturn {table...} { { kind, machines = { name... } } }, by kind
+  function crafter.suggest(item)
+    local kinds = {}
+    local library = (crafter.library_recipes or {})[item]
+    if library and library.kind then
+      kinds[library.kind] = true
+    end
+    for _, kind in ipairs({ "@smelt", "@blast", "@smoke" }) do
+      for _, def in ipairs(logistics_known.recipes(kind)) do
+        if def.item == item then
+          kinds[kind] = true
+        end
+      end
+    end
+    local by_kind = {}
+    for name, stations in pairs(groups) do
+      local kind = kind_of(stations)
+      if kind and kinds[kind] then
+        by_kind[kind] = by_kind[kind] or {}
+        table.insert(by_kind[kind], "@" .. name)
+      end
+    end
+    for name, def in pairs(cell_defs) do
+      if def.kind and kinds[def.kind] then
+        by_kind[def.kind] = by_kind[def.kind] or {}
+        table.insert(by_kind[def.kind], name)
+      end
+    end
+    local list = {}
+    for kind, machines in pairs(by_kind) do
+      table.sort(machines)
+      list[#list + 1] = { kind = kind, machines = machines }
+    end
+    table.sort(list, function(a, b) return a.kind < b.kind end)
+    return list
   end
 
   ---------------------------------------------------------------------------

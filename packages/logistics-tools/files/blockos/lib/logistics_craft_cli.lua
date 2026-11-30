@@ -657,9 +657,14 @@ local function teach(crafter, item)
     end
     return ui.print("Cancelled.", "dim")
   end
-  local recipe, finish_error = crafter.teach_finish()
+  local recipe, first_step = crafter.teach_finish()
   if not recipe then
-    return fail(finish_error)
+    return fail(first_step)
+  end
+  if first_step then
+    -- A chain: the in-between item got its own recipe, made first when needed.
+    show_recipe(first_step)
+    ui.print("Then:", "dim")
   end
   show_recipe(recipe)
   ui.print("Saved. Add scrap items or retries with 'logistics recipe <item> edit'.", "ok")

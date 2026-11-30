@@ -326,6 +326,39 @@ return function(t)
     t.eq(recipe.steps[1].item, GOLD)
   end)
 
+  local function logistics_ingredients(recipe)
+    return t.fresh_import()("logistics_recipes").ingredients(recipe)
+  end
+
+  t.it("teaching a chain gives two recipes: the in-between item is made first", function()
+    local SHEET = "create:brass_sheet"
+    local world = new_world({})
+    local crafter = new_crafter(world)
+    assert(crafter.teach_start(SHEET))
+    world.now = 1
+    world.machines.basin = { [COPPER] = 1, [ZINC] = 1 }
+    crafter.teach_poll()
+    world.now = 3
+    world.machines.basin = { [BRASS] = 1 } -- the mixer made brass
+    crafter.teach_poll()
+    world.now = 4
+    world.machines.basin, world.machines.depot = {}, { [BRASS] = 1 } -- carried to the press
+    crafter.teach_poll()
+    world.now = 6
+    world.machines.depot = { [SHEET] = 1 }
+    local recipe, first_step = crafter.teach_finish()
+    assert(recipe, first_step)
+    t.ok(first_step, "a chain: two recipes")
+    t.eq(first_step.item, BRASS, "the in-between item")
+    t.eq(first_step.steps[1].to, "basin")
+    t.eq(first_step.steps[#first_step.steps].from, "basin")
+    t.eq(logistics_ingredients(first_step)[BRASS], nil, "brass is no ingredient of itself")
+    t.eq(recipe.item, SHEET)
+    t.eq(#recipe.steps, 3, "supply brass, wait for the sheet, retrieve")
+    t.eq(recipe.steps[1].item, BRASS)
+    t.eq(recipe.steps[1].to, "depot")
+  end)
+
   -- Furnaces with real slots (1 input, 2 fuel, 3 output) that smelt one item per tick while
   -- they have fuel (one coal: 8 items).
   local function furnace_world(store)
@@ -426,6 +459,10 @@ return function(t)
     t.eq(world.store[RAW], 4)
     t.eq(world.store[COAL], 3)
     t.eq(crafter.history[1].state, "done")
+    local suggested = crafter.suggest(INGOT)
+    t.eq(suggested[1].kind, "@smelt", "show me once suggests the furnaces for iron")
+    t.eq(suggested[1].machines[1], "@furnaces")
+    t.eq(#crafter.suggest("minecraft:diamond"), 0, "nothing here makes diamonds")
     local output_only = 0
     for _, call in ipairs(world.retrieved) do
       if call.slot == 3 then
