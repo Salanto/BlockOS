@@ -51,6 +51,8 @@ logistics_crafter.MAX_FREE_RUNS = 16
 logistics_crafter.TEACH_SECONDS = 600
 --- Seconds between sending scrap found in storage to the recycler.
 logistics_crafter.RECYCLE_SECONDS = 30
+--- Seconds a look into a free machine (for items that stay in it) is trusted.
+logistics_crafter.HOLDS_SECONDS = 30
 
 --- Split a block reference: "@group:2" -> "group", 2; "@group" -> "group", 1. The node
 -- may be named in front, "@craft-a/mixers", to tell groups of the same name apart.
@@ -425,8 +427,31 @@ function logistics_crafter.new(options)
     end
   end
 
+  -- What free blocks were seen to hold (for recipes that keep an item in their machine):
+  -- [block] = { at, items }. A free machine's contents rarely change, and looking costs a
+  -- peripheral call, so a look is trusted for HOLDS_SECONDS.
+  local held = {}
+  local function holds_kept(recipe, blocks)
+    for _, kept in ipairs(recipe.keeps or {}) do
+      local is_found = false
+      for _, block in ipairs(blocks) do
+        local seen = held[block]
+        if not seen or clock() - seen.at >= logistics_crafter.HOLDS_SECONDS then
+          seen = { at = clock(), items = node.contents(block) or {} }
+          held[block] = seen
+        end
+        is_found = is_found or logistics.count_of(seen.items, kept) > 0
+      end
+      if not is_found then
+        return false
+      end
+    end
+    return true
+  end
+
   -- Pick blocks for a new run of a recipe: plain blocks must be free; each group
-  -- reference gets a free station. Returns the binding and the block list, or nil.
+  -- reference gets a free station. A recipe that keeps an item in its machine (a press)
+  -- only gets blocks holding it. Returns the binding and the block list, or nil.
   local function bind(recipe, taken)
     local binding, blocks = {}, {}
     taken = taken or {}
@@ -440,7 +465,7 @@ function logistics_crafter.new(options)
     end
     for _, ref in ipairs(logistics_recipes.blocks(recipe)) do
       local group = logistics_crafter.group_ref(ref)
-      if not group and not take(ref) then
+      if not group and not (holds_kept(recipe, { ref }) and take(ref)) then
         return nil
       elseif group and not binding[group] then
         local chosen = nil
@@ -451,7 +476,7 @@ function logistics_crafter.new(options)
               is_free = false
             end
           end
-          if is_free then
+          if is_free and holds_kept(recipe, station) then
             chosen = station
             break
           end
@@ -521,9 +546,10 @@ function logistics_crafter.new(options)
     return station and station[position]
   end
 
+  -- What a run leaves in its machines: the items its recipe keeps there.
   local function empty_run(run)
     for _, block in ipairs(run.blocks) do
-      node.retrieve(block)
+      node.retrieve(block, nil, run.keep)
     end
   end
 
@@ -652,6 +678,9 @@ function logistics_crafter.new(options)
     end
     local run = { binding = binding, blocks = blocks, step = 1, supplied = 0, attempt = 0,
       produced = 0, step_started = clock() }
+    if recipe.keeps then
+      run.keep = function(key) return logistics_recipes.is_kept(recipe, key) end
+    end
     for _, block in ipairs(blocks) do
       crafter.claims[block] = run
     end
@@ -796,7 +825,7 @@ function logistics_crafter.new(options)
   local function run_retrieve(job, recipe, run, step)
     local block = resolve(run, step.from)
     local before = logistics.count_of(node.contents(block) or {}, recipe.item)
-    if node.retrieve(block, step.slot) == nil then
+    if node.retrieve(block, step.slot, run.keep) == nil then
       job.note = "the results cannot leave " .. tostring(block) .. " yet"
       return -- counted once they really leave
     end
@@ -930,8 +959,17 @@ function logistics_crafter.new(options)
     for _, block in ipairs(machines) do
       before[block] = node.contents(block) or {}
     end
+    local peak = {}
+    for block, items in pairs(before) do
+      peak[block] = {}
+      for each, count in pairs(items) do
+        peak[block][each] = count
+      end
+    end
+    -- peak: the most of each item seen in a block (an item whose count never went down
+    -- stays in the machine); last: the latest look.
     crafter.teaching = { item = item, before = before, supplies = {}, order = {},
-      started = clock() }
+      started = clock(), peak = peak, last = {} }
     return machines
   end
 
@@ -944,7 +982,14 @@ function logistics_crafter.new(options)
       return nil, "not teaching"
     end
     for block, before in pairs(teaching.before) do
-      for item, count in pairs(node.contents(block) or {}) do
+      local contents = node.contents(block) or {}
+      teaching.last[block] = contents
+      local peak = teaching.peak[block] or {}
+      teaching.peak[block] = peak
+      for item, count in pairs(contents) do
+        peak[item] = math.max(peak[item] or 0, count)
+      end
+      for item, count in pairs(contents) do
         local added = count - (before[item] or 0)
         if added > 0 and logistics.item_matches(item, teaching.item) then
           -- Machines often finish one item at a time (a furnace: 1, 2, ... 8 ingots): keep
@@ -958,7 +1003,8 @@ function logistics_crafter.new(options)
             result.count, result.seconds = added, clock() - teaching.started
             teaching.changed_at = clock()
           end
-        elseif added > 0 then
+        elseif added > 0 and (not teaching.result or (teaching.supplies[block] or {})[item]) then
+          -- (Something new once the result is out is a byproduct, not an ingredient.)
           local seen = teaching.supplies[block] or {}
           if not seen[item] then
             -- The order the player put things in (a furnace wants its input first).
@@ -975,6 +1021,27 @@ function logistics_crafter.new(options)
     return teaching
   end
 
+  -- Items that stay in the machine (a press): in a block the recipe uses, there before
+  -- the craft or put in by the player, and their count never went down.
+  local function kept_items(teaching, blocks)
+    local keeps, seen = {}, {}
+    for _, block in ipairs(blocks) do
+      local before = teaching.before[block] or {}
+      local supplied = teaching.supplies[block] or {}
+      for item, count in pairs(teaching.last[block] or {}) do
+        local was_there = (before[item] or 0) > 0 or supplied[item]
+        local never_used = count > 0 and count >= ((teaching.peak[block] or {})[item] or 0)
+        if was_there and never_used and not seen[item]
+          and not logistics.item_matches(item, teaching.item) then
+          seen[item] = true
+          keeps[#keeps + 1] = item
+        end
+      end
+    end
+    table.sort(keeps)
+    return keeps
+  end
+
   --- Stop watching and save the draft recipe.
   function crafter.teach_finish()
     local teaching = crafter.teach_poll()
@@ -986,12 +1053,25 @@ function logistics_crafter.new(options)
     if not draft then
       return nil, err
     end
+    -- What stays in the machine is no ingredient: no supply step for it.
+    local keeps = kept_items(teaching, logistics_recipes.blocks(draft))
+    if #keeps > 0 then
+      draft.keeps = keeps
+      local steps = {}
+      for _, step in ipairs(draft.steps) do
+        if not (step.kind == "supply" and logistics_recipes.is_kept(draft, step.item)) then
+          steps[#steps + 1] = step
+        end
+      end
+      draft.steps = steps
+    end
     -- Fuel into a furnace's fuel slot, the rest into its input slot.
     logistics_scan.fill_slots(draft, groups)
     local old = recipes[teaching.item]
     if old then
       -- Keep what was tuned by hand.
       draft.retries, draft.scrap = old.retries, old.scrap
+      draft.keeps = draft.keeps or old.keeps
     end
     return crafter.set_recipe(draft)
   end

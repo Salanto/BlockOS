@@ -9,6 +9,9 @@
 --       { kind = "wait", item, count, at, timeout },       -- until it shows up there
 --       { kind = "retrieve", from },                       -- that block -> storage
 --   } }
+-- keeps = { item... }: items that stay in the machine (an AE2 inscriber's press). They are
+-- never supplied or counted as ingredients, a run only goes to a machine holding them, and
+-- emptying the machine leaves them in.
 -- An attempt fails when a wait times out or one of the recipe's scrap items turns up
 -- where the result is awaited (Create's sequenced assembly can fail into scrap; its
 -- in-between items are fine). The machine blocks are then emptied into storage and the steps
@@ -112,15 +115,36 @@ function logistics_recipes.clean(recipe)
     end
     scrap[#scrap + 1] = item
   end
+  local keeps = {}
+  for _, item in ipairs(recipe.keeps or {}) do
+    if not is_item(item) then
+      return nil, "items that stay in the machine are item ids: " .. tostring(item)
+    end
+    keeps[#keeps + 1] = item
+  end
   return {
     item = recipe.item,
     makes = positive(recipe.makes) or 1,
     retries = math.max(0,
       math.floor(tonumber(recipe.retries) or logistics_recipes.DEFAULT_RETRIES)),
     scrap = scrap,
+    keeps = #keeps > 0 and keeps or nil,
     steps = steps,
     is_ready = retrieves_after_wait or nil,
   }
+end
+
+--- Is an item one the recipe keeps in its machine?
+-- @tparam table recipe
+-- @tparam string item an item key
+-- @treturn boolean
+function logistics_recipes.is_kept(recipe, item)
+  for _, kept in ipairs(recipe.keeps or {}) do
+    if logistics.item_matches(item, kept) then
+      return true
+    end
+  end
+  return false
 end
 
 --- What keeps a recipe from running, in words (nil when it is ready).
@@ -199,7 +223,7 @@ function logistics_recipes.ingredients(recipe)
     needs[item] = count
   end
   for _, step in ipairs(recipe.steps) do
-    if step.kind == "supply" then
+    if step.kind == "supply" and not logistics_recipes.is_kept(recipe, step.item) then
       needs[step.item] = (needs[step.item] or 0) + step.count
     end
   end

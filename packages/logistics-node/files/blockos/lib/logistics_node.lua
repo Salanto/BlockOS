@@ -540,13 +540,14 @@ function logistics_node.new(options)
   -- tried again (they wait in the port, see node.flush_port).
   -- @tparam string handle
   -- @tparam[opt] number slot Only this slot (a furnace's output), else every slot.
-  function node.retrieve(handle, slot)
+  -- @tparam[opt] function keep keep(item key) -> true for what stays (a press)
+  function node.retrieve(handle, slot, keep)
     if node.has_storage() then
       return node.lock.exclusive(logistics_sorting.empty_block, node.inventories, handle,
-        record_move, slot)
+        record_move, slot, keep)
     end
     local result, err = node.lock.exclusive(logistics_sorting.block_to_port, node.inventories,
-      handle, nil, record_move, slot)
+      handle, nil, record_move, slot, keep)
     if not result then
       return nil, err
     end

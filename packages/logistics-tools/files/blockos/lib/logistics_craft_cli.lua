@@ -582,6 +582,9 @@ local function show_recipe(recipe)
   ui.field("Makes", tostring(recipe.makes), nil, 8)
   ui.field("Retries", tostring(recipe.retries), nil, 8)
   ui.field("Scrap", #recipe.scrap > 0 and table.concat(recipe.scrap, ", ") or "-", nil, 8)
+  if recipe.keeps then
+    ui.field("Stays in", table.concat(recipe.keeps, ", "), nil, 8)
+  end
   for index, step in ipairs(recipe.steps) do
     ui.print(string.format("%2d %s", index, recipes.describe_step(step)))
   end
@@ -740,6 +743,9 @@ local function change_setting(crafter, words)
     recipe[what] = tonumber(words[5])
   elseif what == "scrap" then
     recipe.scrap = { table.unpack(words, 5) }
+  elseif what == "keeps" then
+    -- Items that stay in the machine (a press); none clears it.
+    recipe.keeps = words[5] and words[5] ~= "none" and { table.unpack(words, 5) } or nil
   elseif what == "machine" and words[5] and words[6] then
     -- Swap one block for a group reference in every step (after teaching).
     for index, step in ipairs(recipe.steps) do
@@ -1216,10 +1222,11 @@ local function recipe_usage()
   print("       logistics recipe <item> add wait <result> <count> <block> [timeout]")
   print("       logistics recipe <item> add retrieve <block> | remove <step n>")
   print("       logistics recipe <item> retries|makes <n> | scrap <item...>")
+  print("       logistics recipe <item> keeps <item...> | none  (stays in the machine)")
   print("       logistics recipe <item> machine <block> <@group[:n]>")
 end
 
-local SETTING_WORDS = { retries = true, makes = true, scrap = true, machine = true }
+local SETTING_WORDS = { retries = true, makes = true, scrap = true, machine = true, keeps = true }
 
 -- One change to a recipe in the words of the old step/set commands.
 local function change_recipe(crafter, item, change)

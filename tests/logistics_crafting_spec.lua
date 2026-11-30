@@ -92,11 +92,16 @@ return function(t)
       end
       return items
     end
-    function node.retrieve(handle)
+    function node.retrieve(handle, _, keep)
+      local left = {}
       for item, count in pairs(machines[handle]) do
-        store[item] = (store[item] or 0) + count
+        if keep and keep(item) then
+          left[item] = count -- stays in the machine (a press)
+        else
+          store[item] = (store[item] or 0) + count
+        end
       end
-      machines[handle] = {}
+      machines[handle] = left
       return 0
     end
     function node.machines()
@@ -259,6 +264,66 @@ return function(t)
     t.eq(recipe.makes, 4, "all four, not the first one")
     t.eq(recipe.steps[3].count, 4)
     t.eq(recipe.steps[3].timeout, 120, "three times until the last one")
+  end)
+
+  local GOLD, PRESS = "minecraft:gold_ingot", "ae2:logic_processor_press"
+  local PRINTED = "ae2:printed_logic_processor"
+  -- Two inscribers; only the first holds the logic press. A press and gold make a circuit.
+  local function inscribers(world)
+    world.machines.inscriber_1 = { [PRESS] = 1 }
+    world.machines.inscriber_2 = {}
+    return function()
+      for _, name in ipairs({ "inscriber_1", "inscriber_2" }) do
+        local box = world.machines[name]
+        if (box[PRESS] or 0) > 0 and (box[GOLD] or 0) > 0 then
+          box[GOLD], box[PRINTED] = box[GOLD] - 1, (box[PRINTED] or 0) + 1
+        end
+      end
+    end
+  end
+
+  t.it("an item that stays in the machine picks the machine and is never taken out", function()
+    local world = new_world({ [GOLD] = 10 })
+    local press = inscribers(world)
+    local crafter = new_crafter(world, nil,
+      { inscribers = { { "inscriber_1" }, { "inscriber_2" } } })
+    assert(crafter.set_recipe({ item = PRINTED, keeps = { PRESS }, steps = {
+      { kind = "supply", item = GOLD, count = 1, to = "@inscribers" },
+      { kind = "wait", item = PRINTED, count = 1, at = "@inscribers", timeout = 10 },
+      { kind = "retrieve", from = "@inscribers" },
+    } }))
+    local needs = crafter.summary().needs[PRINTED]
+    t.eq(needs[GOLD], 1)
+    t.eq(needs[PRESS], nil, "the press is no ingredient: nothing reserves or brings it")
+    t.eq(crafter.free()[PRINTED].runs, 1, "only the inscriber with the press")
+    assert(crafter.start(PRINTED, 2))
+    for _ = 1, 20 do
+      crafter.tick()
+      press()
+      world.now = world.now + 1
+    end
+    t.eq(world.store[PRINTED], 2)
+    t.eq(world.store[GOLD], 8)
+    t.eq(world.machines.inscriber_1[PRESS], 1, "the press stayed in, also when emptied")
+    t.eq(world.store[PRESS], nil)
+    t.eq(next(world.machines.inscriber_2), nil, "the inscriber without a press got nothing")
+  end)
+
+  t.it("teaching notices an item that stays in the machine", function()
+    local world = new_world({})
+    local press = inscribers(world)
+    world.node.machines = function() return { "inscriber_1" } end
+    local crafter = new_crafter(world)
+    assert(crafter.teach_start(PRINTED))
+    world.machines.inscriber_1[GOLD] = 1 -- the player puts gold in; the press was there
+    world.now = 1
+    crafter.teach_poll()
+    press()
+    world.now = 5
+    local recipe = assert(crafter.teach_finish())
+    t.eq(recipe.keeps and recipe.keeps[1], PRESS, "the press never went down: it stays")
+    t.eq(#recipe.steps, 3, "supply gold, wait, retrieve: no step brings the press")
+    t.eq(recipe.steps[1].item, GOLD)
   end)
 
   -- Furnaces with real slots (1 input, 2 fuel, 3 output) that smelt one item per tick while
