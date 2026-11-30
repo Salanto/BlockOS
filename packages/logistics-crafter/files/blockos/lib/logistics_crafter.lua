@@ -1112,9 +1112,13 @@ function logistics_crafter.new(options)
     if state and #state.inside > 0 then
       return nil, "the cell " .. name .. " is working: wait until it is done, or cancel its jobs"
     end
+    -- Every feed chest is watched: what goes into any of them is an input.
+    local last_in = {}
+    for _, chest in ipairs(logistics_cells.feed_chests(def)) do
+      last_in[chest] = node.contents(chest) or {}
+    end
     crafter.cell_teaching = { name = name, started = clock(), inputs = {}, outputs = {},
-      last_in = node.contents(def.inbox) or {}, last_out = node.contents(def.outbox) or {},
-      gap = 0 }
+      last_in = last_in, last_out = node.contents(def.outbox) or {}, gap = 0 }
     return def
   end
 
@@ -1143,12 +1147,15 @@ function logistics_crafter.new(options)
     end
     local def = cell_defs[teaching.name]
     local now = clock()
-    local inbox = node.contents(def.inbox) or {}
     local outbox = node.contents(def.outbox) or {}
-    for item, count in pairs(added_since(teaching.last_in, inbox)) do
-      teaching.inputs[item] = (teaching.inputs[item] or 0) + count
-      teaching.first_in = teaching.first_in or now
-      teaching.changed_at = now
+    for chest, before in pairs(teaching.last_in) do
+      local inside = node.contents(chest) or {}
+      for item, count in pairs(added_since(before, inside)) do
+        teaching.inputs[item] = (teaching.inputs[item] or 0) + count
+        teaching.first_in = teaching.first_in or now
+        teaching.changed_at = now
+      end
+      teaching.last_in[chest] = inside
     end
     local out = added_since(teaching.last_out, outbox)
     if next(out) then
@@ -1159,7 +1166,7 @@ function logistics_crafter.new(options)
         teaching.outputs[item] = (teaching.outputs[item] or 0) + count
       end
     end
-    teaching.last_in, teaching.last_out = inbox, outbox
+    teaching.last_out = outbox
     local quiet = now - (teaching.changed_at or now)
     teaching.is_done = teaching.last_out_at ~= nil
       and quiet >= math.max(5, 2 * teaching.gap)
@@ -1178,7 +1185,8 @@ function logistics_crafter.new(options)
       return nil, "not teaching a cell"
     end
     if next(teaching.inputs) == nil then
-      return nil, "nothing was put into the inbox " .. cell_defs[teaching.name].inbox
+      return nil, "nothing was put into "
+        .. table.concat(logistics_cells.feed_chests(cell_defs[teaching.name]), " or ")
     end
     -- The result is what came out most of (byproducts simply go to storage).
     local item, makes = nil, 0
@@ -1198,6 +1206,194 @@ function logistics_crafter.new(options)
 
   function crafter.cell_teach_cancel()
     crafter.cell_teaching = nil
+    return true
+  end
+
+  ---------------------------------------------------------------------------
+  -- Setting up a place: the chests around something the node cannot see
+  ---------------------------------------------------------------------------
+
+  -- New blocks since the setup started, sorted.
+  local function new_blocks(setup)
+    local list = {}
+    for _, row in ipairs(node.list_storages()) do
+      if not setup.known[row.handle] and not row.is_missing then
+        list[#list + 1] = row.handle
+      end
+    end
+    table.sort(list)
+    return list
+  end
+
+  local function end_place()
+    crafter.place_setup = nil
+    if real_node.set_new_role then
+      real_node.set_new_role(nil)
+    end
+  end
+
+  --- Start setting up a place (water, a Mana Pool, a belt line: a cell whose chests are
+  -- found, not named). The node notes the blocks it sees now and holds new ones back (no
+  -- storage role, so nothing is sorted into them) until the setup ends.
+  -- @tparam string name
+  -- @tparam[opt] string kind e.g. "@water"
+  -- @treturn[1] table the setup (see place_poll)
+  -- @treturn[2] nil
+  -- @treturn[2] string why not
+  function crafter.place_start(name, kind)
+    if type(name) ~= "string" or not name:match("^[%w_%-]+$") or #name > 24 then
+      return nil, "place names use letters, digits, - and _ (at most 24)"
+    end
+    if cell_defs[name] or groups[name] then
+      return nil, "there is a cell or machine group called " .. name .. " already"
+    end
+    local known = {}
+    for _, row in ipairs(node.list_storages()) do
+      known[row.handle] = true
+    end
+    if real_node.set_new_role then
+      real_node.set_new_role("ignore")
+    end
+    crafter.place_setup = { name = name, kind = kind, phase = "build", known = known, new = {},
+      feeds = {}, seen = {}, started = clock() }
+    return crafter.place_setup
+  end
+
+  -- Was this item put into a feed chest (so a chest receiving it is where things come back)?
+  local function was_fed(setup, item)
+    for _, fed in pairs(setup.feeds) do
+      if logistics.item_matches(item, fed) or logistics.item_matches(fed, item) then
+        return true
+      end
+    end
+    return false
+  end
+
+  --- Look once.
+  -- @treturn table setup { name, kind, phase, new = { chest... }, feeds = { [chest] = item },
+  --   returns?, travel? }; phases: build (waiting for new chests), feed (one item into each
+  --   chest that feeds it; one that turns up in another new chest marks where things come
+  --   back), return (put any item into the chest results come back to), ready
+  function crafter.place_poll()
+    local setup = crafter.place_setup
+    if not setup then
+      return nil, "not setting up a place"
+    end
+    setup.new = new_blocks(setup)
+    if setup.phase == "build" or setup.phase == "ready" then
+      return setup
+    end
+    local now = clock()
+    for _, chest in ipairs(setup.new) do
+      local inside = node.contents(chest) or {}
+      local before = setup.seen[chest] or {}
+      for item, count in pairs(inside) do
+        if count > (before[item] or 0) and not setup.feeds[chest] and chest ~= setup.returns then
+          if setup.phase == "return" or was_fed(setup, item) then
+            setup.returns, setup.travel = chest, setup.fed_at and (now - setup.fed_at) or nil
+            if setup.phase == "return" then
+              setup.phase = "ready"
+            end
+          else
+            setup.feeds[chest], setup.fed_at = item, now
+          end
+        end
+      end
+      setup.seen[chest] = inside
+    end
+    return setup
+  end
+
+  --- On to the next phase (the player says the build is done, or every feed chest got its
+  -- item).
+  -- @treturn[1] table setup
+  -- @treturn[2] nil
+  -- @treturn[2] string why not yet
+  function crafter.place_next()
+    local setup = crafter.place_poll()
+    if not setup then
+      return nil, "not setting up a place"
+    end
+    if setup.phase == "build" then
+      if #setup.new == 0 then
+        return nil, "no new chests yet: they show up once they are on the wired modem"
+      end
+      setup.phase = "feed"
+      for _, chest in ipairs(setup.new) do
+        setup.seen[chest] = node.contents(chest) or {}
+      end
+    elseif setup.phase == "feed" then
+      if next(setup.feeds) == nil then
+        return nil, "put one item into the chest that feeds it first"
+      end
+      if not setup.returns then
+        local others = {}
+        for _, chest in ipairs(setup.new) do
+          if not setup.feeds[chest] then
+            others[#others + 1] = chest
+          end
+        end
+        if #others ~= 1 then
+          setup.phase = "return" -- which one is it? the player shows it
+          return setup
+        end
+        setup.returns = others[1] -- the only new chest left
+      end
+      setup.phase = "ready"
+    end
+    return setup
+  end
+
+  --- Make the place: a cell with the chests found (one feed chest: its inbox; several:
+  -- a feed chest per item, one set per run). Their roles are set, what was put in as a
+  -- marker goes back to storage, and new blocks get their usual role again.
+  -- @treturn[1] table the cell's definition
+  -- @treturn[2] nil
+  -- @treturn[2] string why not
+  function crafter.place_finish()
+    local setup = crafter.place_poll()
+    if not setup or setup.phase ~= "ready" then
+      return nil, "the place is not found yet"
+    end
+    local chests = {}
+    for chest in pairs(setup.feeds) do
+      chests[#chests + 1] = chest
+    end
+    table.sort(chests)
+    local def = { kind = setup.kind, outbox = setup.returns }
+    if #chests == 1 then
+      def.inbox = chests[1]
+    else
+      def.feeds, def.mode = {}, "kit"
+      for _, chest in ipairs(chests) do
+        def.feeds[setup.feeds[chest]] = chest
+      end
+    end
+    for _, chest in ipairs(chests) do
+      local ok, err = node.set_storage({ storage = chest, role = "machine" })
+      if not ok then
+        return nil, err
+      end
+    end
+    local ok, err = node.set_storage({ storage = setup.returns, role = "machine" })
+    if not ok then
+      return nil, err
+    end
+    local clean, cell_error = crafter.set_cell(setup.name, def)
+    if not clean then
+      return nil, cell_error
+    end
+    end_place()
+    for _, chest in ipairs(chests) do
+      node.retrieve(chest) -- the markers go back to storage
+    end
+    note("info", "place %s set up: %s in, %s out", setup.name, table.concat(chests, ", "),
+      setup.returns)
+    return clean
+  end
+
+  function crafter.place_cancel()
+    end_place()
     return true
   end
 

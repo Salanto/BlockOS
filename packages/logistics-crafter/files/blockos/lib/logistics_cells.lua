@@ -11,6 +11,11 @@
 --   kit   several inputs per run (basins, alloy smelters): one recipe at a time, each run
 --         fed as a whole set, so two recipes never mix in one machine
 --
+-- A cell may have several feed chests instead of one inbox (`feeds`: item -> chest), like
+-- an assembly line whose deployers each have their own chest; items without one go to the
+-- inbox. Places in the world (water, a Mana Pool, a belt line) are cells too: the node never
+-- sees what is in between, only the chests around it.
+--
 -- What comes out is credited to the oldest open run for that item (first in, first out).
 -- Items no run waits for (byproducts, lucky extras) simply go to storage.
 --
@@ -53,8 +58,8 @@ local SIDES = { top = true, bottom = true, left = true, right = true, front = tr
 
 --- Check a cell's definition and clean it.
 -- @tparam string name
--- @tparam table def { kind?, inbox?, outbox, mode? = "bulk" | "kit", max?, producer?,
---   switch? = { side, relay? }, block? }
+-- @tparam table def { kind?, inbox?, feeds? = { [item] = chest }, outbox, mode? = "bulk" |
+--   "kit", max?, producer?, switch? = { side, relay? }, block? }
 -- @treturn[1] table
 -- @treturn[2] nil
 -- @treturn[2] string why not
@@ -66,8 +71,21 @@ function logistics_cells.clean(name, def)
     return nil, "a cell needs an outbox chest"
   end
   local producer = def.producer == true
-  if not producer and type(def.inbox) ~= "string" then
-    return nil, "a cell needs an inbox chest (a producer only an outbox)"
+  local feeds = nil
+  if def.feeds ~= nil and not producer then
+    if type(def.feeds) ~= "table" then
+      return nil, "feed chests are item ids with a chest"
+    end
+    for item, chest in pairs(def.feeds) do
+      if type(item) ~= "string" or type(chest) ~= "string" or chest == def.outbox then
+        return nil, "each feed chest is an item id and a chest other than the outbox"
+      end
+      feeds = feeds or {}
+      feeds[item] = chest
+    end
+  end
+  if not producer and type(def.inbox) ~= "string" and not feeds then
+    return nil, "a cell needs an inbox or feed chests (a producer only an outbox)"
   end
   if def.inbox and def.inbox == def.outbox then
     return nil, "the inbox and the outbox must be different chests"
@@ -87,7 +105,8 @@ function logistics_cells.clean(name, def)
   local max = tonumber(def.max)
   return {
     kind = type(def.kind) == "string" and def.kind or nil,
-    inbox = (not producer) and def.inbox or nil,
+    inbox = (not producer) and type(def.inbox) == "string" and def.inbox or nil,
+    feeds = feeds,
     outbox = def.outbox,
     mode = mode,
     max = max and math.max(1, math.min(logistics_cells.MAX_SLOTS, math.floor(max))) or nil,
@@ -95,6 +114,29 @@ function logistics_cells.clean(name, def)
     switch = switch,
     block = type(def.block) == "string" and def.block or nil,
   }
+end
+
+--- Every chest that feeds a cell: its inbox and its feed chests, each once.
+-- @tparam table def
+-- @treturn {string...}
+function logistics_cells.feed_chests(def)
+  local list, seen = {}, {}
+  local function add(chest)
+    if chest and not seen[chest] then
+      seen[chest] = true
+      list[#list + 1] = chest
+    end
+  end
+  add(def.inbox)
+  local items = {}
+  for item in pairs(def.feeds or {}) do
+    items[#items + 1] = item
+  end
+  table.sort(items)
+  for _, item in ipairs(items) do
+    add(def.feeds[item])
+  end
+  return list
 end
 
 --- The colour a recipe's items share, if any ("minecraft:red_dye" and "...:red_concrete").
@@ -263,9 +305,14 @@ function logistics_cells.new(options)
     end
     table.sort(inputs)
     for _, input in ipairs(inputs) do
+      -- Its own feed chest, else the inbox.
+      local chest = (def.feeds or {})[input] or def.inbox
+      if not chest then
+        return false, "no chest feeds " .. input
+      end
       local missing = recipe.inputs[input] - (pending[input] or 0)
       if missing > 0 and node.stored(input) > 0 then
-        local result = node.supply(input, missing, def.inbox)
+        local result = node.supply(input, missing, chest)
         pending[input] = (pending[input] or 0) + (result and result.moved or 0)
         missing = recipe.inputs[input] - pending[input]
       end
@@ -275,7 +322,7 @@ function logistics_cells.new(options)
       local fetch_due = not last or clock() - last >= logistics_cells.FETCH_RETRY_SECONDS
       if missing > 0 and options.fetch and fetch_due then
         asked[input] = clock()
-        local result = options.fetch(input, missing, def.inbox, job.tag)
+        local result = options.fetch(input, missing, chest, job.tag)
         pending[input] = (pending[input] or 0) + (result and result.moved or 0)
         missing = recipe.inputs[input] - pending[input]
       end
@@ -291,8 +338,8 @@ function logistics_cells.new(options)
   end
 
   local function drain(def)
-    if def.inbox then
-      node.retrieve(def.inbox)
+    for _, chest in ipairs(logistics_cells.feed_chests(def)) do
+      node.retrieve(chest)
     end
   end
 

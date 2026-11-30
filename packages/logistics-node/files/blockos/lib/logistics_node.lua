@@ -187,7 +187,18 @@ function logistics_node.new(options)
     return options.save()
   end
 
+  -- While a place is being set up, blocks nobody gave a role get this one ("ignore")
+  -- instead of storage: the node must not sort items into a fresh feed chest (a dropper
+  -- would throw them into the water).
+  local new_role = nil
+  function node.set_new_role(role)
+    new_role = role
+  end
+
   local function role_of(handle, source)
+    if new_role and not config.storages[handle] then
+      return new_role
+    end
     local default = source.default_role and source.default_role(handle) or nil
     return logistics.role_of(config, handle, default)
   end

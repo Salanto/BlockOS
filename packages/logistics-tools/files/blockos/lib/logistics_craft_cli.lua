@@ -946,6 +946,7 @@ local function cell_usage()
   print("Usage: logistics cell list | scan")
   print("       logistics cell add <name> <@kind> in=<chest> out=<chest> [kit] [max=<n>]")
   print("       logistics cell producer <name> out=<chest> [switch=<side>|<relay>:<side>]")
+  print("       logistics cell place <name> [@kind]   (water, a pool, a belt line)")
   print("       logistics cell teach <cell> | makes <producer> <item id> [per run]")
   print("       logistics cell del <name>")
 end
@@ -980,7 +981,8 @@ local function list_cells(crafter)
     local what = def.producer and ("producer, out " .. def.outbox
       .. (def.switch and (", switch " .. (def.switch.relay and (def.switch.relay .. ":") or "")
         .. def.switch.side) or ""))
-      or string.format("%s %s, in %s, out %s", def.kind or "", def.mode, def.inbox, def.outbox)
+      or string.format("%s %s, in %s, out %s", def.kind or "", def.mode,
+        table.concat(crafter_lib("logistics_cells").feed_chests(def), "+"), def.outbox)
     ui.print(string.format("%-12s %s", ui.fit(name, 12), what))
     ui.print(string.format("             %d of %d slots busy%s", unit.busy or 0, unit.slots or 0,
       def.max and (" (at most " .. def.max .. ")") or " (learned)"), "dim")
@@ -1021,6 +1023,75 @@ local function scan_cells(crafter)
   end
 end
 
+-- Set up a place: the node finds its chests while the player builds and feeds it.
+local function setup_place(crafter, name, kind)
+  local setup, err = crafter.place_start(name or "", kind)
+  if not setup then
+    return fail(err)
+  end
+  local SAYS = {
+    build = { "Build it: a chest that feeds it (several for a belt line) and a chest",
+      "results come back to, all on the wired modem. Enter when it is built." },
+    feed = { "Put a few of an item into each chest that feeds it (for a belt line: the",
+      "part that chest is for). Enter when every feed chest has its item." },
+    ["return"] = { "Which chest do results come back to? Put any item into it." },
+    ready = { "Found everything. Enter makes the place." },
+  }
+  local function draw(seen, problem)
+    ui.clear()
+    ui.title("Setting up " .. name)
+    for _, line in ipairs(SAYS[seen.phase]) do
+      ui.print(line, "dim")
+    end
+    local found = #seen.new > 0 and table.concat(seen.new, ", ") or "-"
+    ui.status(#seen.new .. " new chest(s): " .. found, "text")
+    for chest, item in pairs(seen.feeds) do
+      ui.status(chest .. " feeds it (" .. item .. ")", "ok")
+    end
+    if seen.returns then
+      ui.status(seen.returns .. " gets the results" .. (seen.travel
+        and string.format(" (after %d s)", math.floor(seen.travel)) or ""), "ok")
+    end
+    if problem then
+      ui.print(problem, "warn")
+    end
+    ui.print("q cancels.", "faint")
+  end
+  -- Whatever ends this (Ctrl+T, an error), the setup must end too: new chests are held back.
+  local finished, outcome = pcall(function()
+    local timer, problem = os.startTimer(0.5), nil
+    while true do
+      local seen = crafter.place_poll()
+      draw(seen, problem)
+      local event, value = import("events").pull()
+      if event == "timer" and value == timer then
+        timer = os.startTimer(0.5)
+      elseif event == "key" and value == keys.enter then
+        if seen.phase == "ready" then
+          return "done"
+        end
+        local _, why = crafter.place_next()
+        problem = why
+      elseif event == "char" and value == "q" then
+        return "cancel"
+      end
+    end
+  end)
+  if not finished or outcome ~= "done" then
+    crafter.place_cancel()
+    if not finished then
+      error(outcome, 0)
+    end
+    return ui.print("Cancelled; nothing was set up.", "dim")
+  end
+  local def, finish_error = crafter.place_finish()
+  if not def then
+    crafter.place_cancel()
+    return fail(finish_error)
+  end
+  ui.print("Set up. Teach what it makes: logistics cell teach " .. name, "ok")
+end
+
 -- Teach a cell's recipe by watching one set go through it.
 local function teach_cell(crafter, name)
   local def = crafter.cells[name or ""]
@@ -1043,7 +1114,8 @@ local function teach_cell(crafter, name)
   local function draw(seen)
     ui.clear()
     ui.title("Teaching the cell " .. name)
-    ui.print("Put one set of ingredients into " .. def.inbox .. ". The result is", "dim")
+    ui.print("Put one set of ingredients into " .. table.concat(
+    crafter_lib("logistics_cells").feed_chests(def), " / ") .. ". The result is", "dim")
     ui.print("watched in " .. def.outbox .. " until the cell is done. q cancels.", "dim")
     ui.field("In", list(seen.inputs), nil, 4)
     ui.field("Out", list(seen.outputs), nil, 4)
@@ -1152,6 +1224,8 @@ function logistics_craft_cli.cells(words)
     return scan_cells(crafter)
   elseif action == "teach" then
     return teach_cell(crafter, name)
+  elseif action == "place" then
+    return setup_place(crafter, name, plain[1])
   elseif (action == "remove" or action == "del") and name then
     local ok, del_error = crafter.set_cell(name, nil)
     if not ok then

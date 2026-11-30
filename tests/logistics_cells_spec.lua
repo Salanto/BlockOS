@@ -102,6 +102,123 @@ return function(t)
       switch = { side = "up" } }))
     t.eq(cells_module.clean("gen", { producer = true, outbox = "b",
       switch = { relay = "redstone_relay_0", side = "top" } }).switch.relay, "redstone_relay_0")
+    local line = assert(cells_module.clean("line", { feeds = { [RAW] = "c1", [SAND] = "c2" },
+      outbox = "c3" }), "feed chests instead of an inbox")
+    t.eq(table.concat(cells_module.feed_chests(line), ","), "c1,c2")
+    t.ok(not cells_module.clean("x", { feeds = { [RAW] = "c3" }, outbox = "c3" }),
+      "a feed chest is not the outbox")
+  end)
+
+  -- A chest per name, items by count; nothing moves on by itself.
+  local function chest_node(store, chests)
+    local node = {}
+    function node.stored(item)
+      return store[item] or 0
+    end
+    function node.supply(item, count, chest)
+      local moved = math.min(count, store[item] or 0)
+      store[item] = (store[item] or 0) - moved
+      chests[chest] = chests[chest] or {}
+      chests[chest][item] = (chests[chest][item] or 0) + moved
+      return { moved = moved }
+    end
+    function node.contents(chest)
+      local copy = {}
+      for item, count in pairs(chests[chest] or {}) do
+        if count > 0 then
+          copy[item] = count
+        end
+      end
+      return copy
+    end
+    function node.retrieve(chest)
+      for item, count in pairs(chests[chest] or {}) do
+        store[item] = (store[item] or 0) + count
+      end
+      chests[chest] = {}
+      return 0
+    end
+    return node
+  end
+
+  t.it("a cell with feed chests puts each part into its own chest", function()
+    local store, chests = { [SAND] = 8, [DYE] = 2 }, {}
+    local crafter = t.fresh_import()("logistics_crafter").new({
+      node = chest_node(store, chests), recipes = {}, cells = {},
+      save = function() return true end, clock = function() return 0 end,
+    })
+    assert(crafter.set_cell("line", { feeds = { [SAND] = "belt", [DYE] = "deployer" },
+      outbox = "end", mode = "kit" }))
+    assert(crafter.set_recipe({ item = CONCRETE, makes = 8, cell = "line",
+      inputs = { [SAND] = 4, [DYE] = 1 } }))
+    assert(crafter.start(CONCRETE, 8))
+    crafter.tick()
+    t.eq(chests.belt[SAND], 4, "the sand onto the belt")
+    t.eq(chests.deployer[DYE], 1, "the dye to its deployer")
+  end)
+
+  t.it("setting up a place finds its chests: no names typed, nothing sorted into them", function()
+    local store, chests = { [RAW] = 10 }, { chest_1 = {} }
+    local node = chest_node(store, chests)
+    local blocks = { "chest_1" }
+    local roles, new_role, now = {}, nil, 0
+    function node.list_storages()
+      local rows = {}
+      for _, handle in ipairs(blocks) do
+        rows[#rows + 1] = { handle = handle }
+      end
+      return rows
+    end
+    function node.set_storage(change)
+      roles[change.storage] = change.role
+      return { storage = change.storage }
+    end
+    function node.set_new_role(role)
+      new_role = role
+    end
+    local crafter = t.fresh_import()("logistics_crafter").new({
+      node = node, recipes = {}, cells = {},
+      save = function() return true end, clock = function() return now end,
+    })
+    assert(crafter.place_start("water", "@water"))
+    t.eq(new_role, "ignore", "new chests are held back while it is set up")
+    t.ok(not crafter.place_next(), "no new chests yet")
+    blocks[#blocks + 1], blocks[#blocks + 2] = "chest_21", "chest_22"
+    t.eq(crafter.place_next().phase, "feed")
+    chests.chest_21 = { ["minecraft:cobblestone"] = 4 } -- the player's marker
+    now = 1
+    crafter.place_poll()
+    chests.chest_21, chests.chest_22 = {}, { ["minecraft:cobblestone"] = 4 } -- through the water
+    now = 5
+    local seen = crafter.place_poll()
+    t.eq(seen.feeds.chest_21, "minecraft:cobblestone")
+    t.eq(seen.returns, "chest_22", "the marker turned up there")
+    t.eq(seen.travel, 4)
+    t.eq(crafter.place_next().phase, "ready")
+    local def = assert(crafter.place_finish())
+    t.eq(def.inbox, "chest_21")
+    t.eq(def.outbox, "chest_22")
+    t.eq(def.kind, "@water")
+    t.eq(roles.chest_21, "machine")
+    t.eq(roles.chest_22, "machine")
+    t.eq(new_role, nil, "new chests get their usual role again")
+    t.ok(crafter.cells.water)
+
+    -- A belt line: one part into each feed chest; the one new chest left gets the results.
+    assert(crafter.place_start("line"))
+    for _, handle in ipairs({ "c31", "c32", "c33" }) do
+      blocks[#blocks + 1] = handle -- built after the start: new
+    end
+    crafter.place_next()
+    chests.c31 = { [SAND] = 2 }
+    chests.c32 = { [DYE] = 2 }
+    crafter.place_poll()
+    t.eq(crafter.place_next().returns, "c33", "the only new chest left")
+    local line = assert(crafter.place_finish())
+    t.eq(line.feeds[SAND], "c31")
+    t.eq(line.feeds[DYE], "c32")
+    t.eq(line.mode, "kit", "one set at a time")
+    t.eq(store[SAND], 2, "the markers went back to storage")
   end)
 
   t.it("recipe families: one colour taught, the others made by swapping the colour", function()
