@@ -36,8 +36,9 @@ Crafting comes after storage has been played in-game; storage is not shaped arou
   its own cable (a subnet: fast to read, simple to build). Rooms on the same cable move
   items to each other directly (one push, no ports). Rooms on different cables are
   connected by a **link**: something that carries items by itself, set up once as "in here,
-  out there". In SkyFactory 5 that means Create trains (with Steam 'n' Rails), LaserIO over
-  short gaps, Little Logistics, and later AE2. There is no ender chest mod.
+  out there". The first link kind is an AE2 Quantum Network Bridge carrying item P2P
+  tunnels (any range, across dimensions; both ends chunkloaded): AE2 as transport, not as
+  storage. Others later: LaserIO for short gaps, Create trains. There is no ender chest mod.
 - **Terminals** are a first-class thing, not something built from chest roles: an input
   chest (whatever goes in is stored) and an output chest (whatever is fetched comes out),
   next to a computer or reached from a pocket computer. Setting one up is one step.
@@ -92,7 +93,9 @@ Advanced Peripherals are not in the stock pack either: our server adds both (con
 
 - How a room computer knows which inventories are its own when rooms share one cable
   (with one cable per room, the answer is simply everything on that cable).
-- Which link kind comes first: Create trains are the likely one for far rooms.
+- AE2 links: does a Quantum Network Bridge with item P2P tunnels work on an ad-hoc network
+  (no controller, 8 channels), and how does CC see the tunnel's end (an inventory to push
+  into)? Check the AE2 guide, then in-game.
 - Which Advanced Peripherals blocks we rely on: likely the Player Detector (where players
   are, for boards and "near me") and the ME Bridge (AE2, later). Check each against the AP
   docs for 1.20.1 before using it.
