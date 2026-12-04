@@ -86,6 +86,14 @@ misconfiguration and to make the network fun to run, not against adversaries.
 - **Protocols:** every message has a named protocol and a declared shape, checked on
   receipt; declare each protocol name and shape once, in the module both sides load.
 - **One app model** for terminals, pocket computers, monitor boards and the desktop.
+- **No automatic recovery modes** (no rollback, no safe mode, no fallback paths): installs
+  are atomic (stage, compile-check, swap; an interrupted swap is finished at boot); a
+  crashing service is restarted with backoff, then marked failed and alerted; a crashing
+  base logs and reboots with a growing delay, never to a plain shell. Fixes arrive as a new
+  (or pinned previous) version from the server; repair is the install floppy.
+- **Wireless first:** computers talk over wireless/ender modems; cables only where CC needs
+  them (inventories a computer moves items between). Building a room or terminal should
+  need as little cabling as possible.
 
 ## Working rules
 
