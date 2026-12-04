@@ -9,6 +9,8 @@
 --                    role_del, assign
 -- @module server_handlers
 
+local alerts = import("alerts")
+local alerts_hub = import("alerts_hub")
 local domain = import("domain")
 local rpc = import("rpc")
 
@@ -115,8 +117,15 @@ function server_handlers.new(dir, save)
     return dir.service_find(args.type)
   end)
 
+  -- A computer's problems become alerts here (the server is their broker): new ones
+  -- are raised, gone ones resolved.
   op("status", computer, function(args, found)
     args.at = os.epoch("utc")
+    local previous = dir.status[found.hostname]
+    for _, alert in ipairs(alerts_hub.problem_alerts(found.hostname,
+      previous and previous.problems, args.problems)) do
+      alerts.raise(alert)
+    end
     dir.status[found.hostname] = args
     return true
   end)
