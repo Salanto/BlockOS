@@ -31,7 +31,9 @@ return {
       end
     end
     net.open_modems()
-    rednet.host(domain.PROTOCOL, dir.data.domain)
+    if not pcall(rednet.host, domain.PROTOCOL, dir.data.domain) then
+      error("another computer already serves a domain called " .. dir.data.domain, 0)
+    end
     ctx.log.info("serving the domain %s", dir.data.domain)
     rpc.serve(domain.PROTOCOL, server_handlers.new(dir, save))
   end,

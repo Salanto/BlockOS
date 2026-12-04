@@ -47,17 +47,21 @@ _G.blockos = {
   spawn = tasks.spawn,
 }
 
+-- The domain client sets rpc's credentials (the user's and this computer's tokens).
+import("domain")
+
+-- BlockOS commands come first on the shell's path.
+if shell then
+  shell.setPath(fs.combine(root, "bin") .. ":" .. shell.path())
+end
+
 supervisor.start_all(paths.services())
 
--- The session. Until login exists (foundation step 4) it is the CraftOS shell; when
--- it ends the computer restarts, so nobody is left without BlockOS running.
+-- The session: the login screen, then the user's shell (see session). The shell is a
+-- child of the shell that ran the loader; a top-level shell would run the startup files
+-- (the loader) again.
 tasks.spawn("session", function()
-  term.clear()
-  term.setCursorPos(1, 1)
-  -- A child of the shell that ran the loader: a top-level shell would run the startup
-  -- files (the loader) again.
-  os.run({ shell = shell, multishell = multishell }, "/rom/programs/shell.lua")
-  os.reboot()
+  import("session").run()
 end, { terminate = true })
 
 tasks.run()
