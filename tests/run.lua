@@ -132,6 +132,35 @@ function t.fresh_import()
   return import
 end
 
+--- Run a script on the second emulated computer (#1, tests/fixtures/peer_startup.lua),
+-- replacing whatever it ran before. Starts that computer and opens this one's modem
+-- on first use. The script gets `import` (modules from the repository).
+-- @tparam string source Lua source.
+function t.peer(source)
+  if not periphemu then
+    t.skip("needs CraftOS-PC's periphemu")
+  end
+  if not peripheral.isPresent("top") then
+    periphemu.create("top", "modem")
+  end
+  rednet.open("top")
+  if not t.peer_started then
+    periphemu.create(1, "computer")
+    t.peer_started = true
+  end
+  for _ = 1, 40 do -- the peer may still be booting
+    rednet.send(1, source, "blockos.test.run")
+    local _, answer = rednet.receive("blockos.test.ack", 0.5)
+    if answer then
+      if answer ~= "started" then
+        error("the peer could not load the script: " .. tostring(answer), 2)
+      end
+      return
+    end
+  end
+  error("the peer computer did not answer", 2)
+end
+
 --- Empty the sandbox directory.
 function t.reset_sandbox()
   if fs.exists(SANDBOX) then
