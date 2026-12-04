@@ -33,11 +33,20 @@ Crafting comes after storage has been played in-game; storage is not shaped arou
   Peripherals' ME Bridge). Every system looks the same to the rest of BlockOS: it lists
   items, takes items, gives items.
 - **One network of rooms.** Players see one catalogue over every room. Each room may sit on
-  its own cable (a subnet: fast to read, simple to build). Rooms on the same cable move
-  items to each other directly (one push, no ports). Rooms on different cables are
-  connected by a **link**: something that carries items by itself, set up once as "in here,
-  out there". Links come later: first, items only move over wired networks (within a
-  room, and between rooms that share a cable). Candidates for later: an AE2 Quantum Network
+  its own cable (a subnet: fast to read, simple to build). Items cross between two cables
+  through an **exchange**: one chest with a modem on each cable (CC can only push between
+  inventories on the same cable network, so something must touch both). An exchange is set
+  up in one guided step (link two rooms, drop any item into the chest between them), never
+  paired in the background, and shows what crossed.
+- **Routing.** Rooms and exchanges form a map; BlockOS finds the route by itself (fewest
+  pushes). Each hop is one push by the computer that sees both chests, started at once
+  over the network. A **main route** (a cable with no storage, an exchange to each room it
+  touches) is optional: to the router it is a room like any other, weighted so it is
+  preferred when it is there. A failing hop (full, missing, offline) is routed around and
+  reported, never left with items sitting in it.
+- **Links** connect rooms that share no cable at all: something that carries items by
+  itself, set up once as "in here, out there". Links come later: first, items only move
+  over cables (within a room, and through exchanges between rooms). Candidates for later: an AE2 Quantum Network
   Bridge with item P2P tunnels, LaserIO, Create trains. There is no ender chest mod.
 - **Terminals** are a first-class thing, not something built from chest roles: an input
   chest (whatever goes in is stored) and an output chest (whatever is fetched comes out),
