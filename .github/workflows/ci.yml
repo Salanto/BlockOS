@@ -25,3 +25,7 @@ jobs:
       - uses: ./.github/actions/install-craftos
       - name: Run tests on a ${{ matrix.computer }} computer
         run: tools/test.sh ${{ matrix.computer }}
+      # A trial release build: proves every package builds.
+      - name: Trial build
+        if: matrix.computer == 'advanced'
+        run: tools/build.sh v0.0.0-ci

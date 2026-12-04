@@ -38,3 +38,6 @@ luac.out
 *.i*86
 *.x86_64
 *.hex
+
+# Release assets built by tools/build.sh
+dist/

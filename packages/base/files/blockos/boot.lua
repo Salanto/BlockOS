@@ -27,9 +27,11 @@ local function import(name)
 end
 _G.import = import
 
+local paths = import("paths")
+-- The tree sits at <prefix>/blockos: "" on a computer, a sandbox in tests.
+paths.prefix = fs.getDir(root)
 local fsx = import("fsx")
 local log = import("log")
-local paths = import("paths")
 local scheduler = import("scheduler")
 local services = import("services")
 
@@ -52,7 +54,9 @@ supervisor.start_all(paths.services())
 tasks.spawn("session", function()
   term.clear()
   term.setCursorPos(1, 1)
-  os.run({}, "/rom/programs/shell.lua")
+  -- A child of the shell that ran the loader: a top-level shell would run the startup
+  -- files (the loader) again.
+  os.run({ shell = shell, multishell = multishell }, "/rom/programs/shell.lua")
   os.reboot()
 end, { terminate = true })
 
