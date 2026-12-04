@@ -2,9 +2,9 @@
 
 ## What this project is
 
-BlockOS is a network operating system for computers in the **CC:Tweaked** Minecraft mod,
-built for our own server. It is being rebuilt from scratch: the goals, core concepts and
-architecture rules are still to be agreed and will be added here.
+BlockOS is a purpose-built OS for **CC:Tweaked** computers on our own server: it makes
+running storage (and later crafting) ourselves fun. The goals, concepts and speed targets
+are in `docs/goals.md`; read it before designing anything.
 
 BlockOS v1 is filed away on branch `archive/v1` (tag `archive-v1`). Read it for ideas and
 copy from it only what the new design asks for; it is not a reference for how things
@@ -65,6 +65,27 @@ misconfiguration and to make the network fun to run, not against adversaries.
 - `math.random` is fine for tokens and salts.
 - Fun first: when realism and fun disagree, fun wins. No permission tiers or safety rules
   that only matter against strangers; keep safeguards against accidents.
+
+## Architecture rules
+
+- **One domain, one mode.** Every world has one BlockOS server (login, computer roles,
+  names, alerts, packages); every other computer joins it. An unjoined computer can only
+  join or become the server. Never write a "works without the server" path.
+- **Packages:** one package per feature (`<feature>`: its protocol, commands, screens), plus
+  `<feature>-server` when the feature serves something; the server package depends on its
+  client package. The base is only what every computer needs. No other package kinds.
+- **Permissions:** domain admins may do everything. A feature that needs its own groups
+  declares them in its manifest and the server creates them; there is no setup step.
+- **Speed is a requirement.** Nothing a player waits for runs on a fixed slow round: changes
+  are sent when they happen, counts are kept in memory and updated from our own moves,
+  a request goes to the computer that can serve it in one step. Measure against the
+  targets in `docs/goals.md`.
+- **Storage:** every storage system (chests, vaults, AE2...) sits behind one interface:
+  list, take, give. Rooms read their own cable; links carry items between rooms;
+  terminals (input + output chest) are a concept of their own, set up in one step.
+- **Protocols:** every message has a named protocol and a declared shape, checked on
+  receipt; declare each protocol name and shape once, in the module both sides load.
+- **One app model** for terminals, pocket computers, monitor boards and the desktop.
 
 ## Working rules
 
