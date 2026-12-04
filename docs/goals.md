@@ -36,9 +36,9 @@ Crafting comes after storage has been played in-game; storage is not shaped arou
   its own cable (a subnet: fast to read, simple to build). Rooms on the same cable move
   items to each other directly (one push, no ports). Rooms on different cables are
   connected by a **link**: something that carries items by itself, set up once as "in here,
-  out there". The first link kind is an AE2 Quantum Network Bridge carrying item P2P
-  tunnels (any range, across dimensions; both ends chunkloaded): AE2 as transport, not as
-  storage. Others later: LaserIO for short gaps, Create trains. There is no ender chest mod.
+  out there". Links come later: first, items only move over wired networks (within a
+  room, and between rooms that share a cable). Candidates for later: an AE2 Quantum Network
+  Bridge with item P2P tunnels, LaserIO, Create trains. There is no ender chest mod.
 - **Terminals** are a first-class thing, not something built from chest roles: an input
   chest (whatever goes in is stored) and an output chest (whatever is fetched comes out),
   next to a computer or reached from a pocket computer. Setting one up is one step.
@@ -93,9 +93,8 @@ Advanced Peripherals are not in the stock pack either: our server adds both (con
 
 - How a room computer knows which inventories are its own when rooms share one cable
   (with one cable per room, the answer is simply everything on that cable).
-- AE2 links: does a Quantum Network Bridge with item P2P tunnels work on an ad-hoc network
-  (no controller, 8 channels), and how does CC see the tunnel's end (an inventory to push
-  into)? Check the AE2 guide, then in-game.
+- Links (later): does an AE2 Quantum Network Bridge with item P2P tunnels work without a
+  controller, and how does CC see a tunnel's end?
 - Which Advanced Peripherals blocks we rely on: likely the Player Detector (where players
   are, for boards and "near me") and the ME Bridge (AE2, later). Check each against the AP
   docs for 1.20.1 before using it.
