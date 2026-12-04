@@ -7,8 +7,8 @@
 --   domain passwd [<name>]          change your password (admins: anyone's)
 --   domain group <group> add|remove <user>   change a group (admins)
 --   domain roles                    computer roles and the packages they install
---   domain role set <role> <package...>      create or change a role (admins)
---   domain role remove <role>       (admins)
+--   domain role set <role> <package...>      an own role besides the built-in ones (admins)
+--   domain role remove <role>       remove an own role (admins)
 --   domain assign <computer> [<role>...]      give a computer its roles (admins)
 --   domain leave                    take this computer out of the domain
 
@@ -49,7 +49,9 @@ local function list(what)
   end
   if what == "roles" then
     for _, role in ipairs(result.roles) do
-      print(string.format("%-16s %s", role.name, table.concat(role.packages, ", ")))
+      print(string.format("%-14s %s%s", role.name, role.description or "",
+        role.is_builtin and "" or " (own)"))
+      print("               installs: " .. table.concat(role.packages, ", "))
     end
     return
   end

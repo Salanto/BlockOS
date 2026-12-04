@@ -21,7 +21,9 @@ local SECRET = { type = "string", max = 128 }
 
 --- Argument schemas of every operation (the server checks them; clients may too).
 domain.OPS = {
-  join = { user = NAME, password = SECRET, hostname = NAME },
+  join = { user = NAME, password = SECRET, hostname = NAME,
+    roles = { type = "table", optional = true } },
+  role_list = {},
   leave = {},
   login = { user = NAME, password = SECRET },
   validate = { token = { type = "string", max = 64 } },
@@ -109,17 +111,25 @@ local function call(op, args, options)
   return domain.env.call(moved, domain.PROTOCOL, op, args, options)
 end
 
+--- The roles a computer can have, asked of a server before joining (anyone may).
+-- @tparam number server_id
+-- @treturn[1] {table...} { { name, description, packages, is_builtin? } }
+function domain.role_list(server_id)
+  return domain.env.call(server_id, domain.PROTOCOL, "role_list", {})
+end
+
 --- Join the domain served by `server_id` (any user's login).
 -- @tparam number server_id
 -- @tparam string hostname This computer's name in the domain.
 -- @tparam string user
 -- @tparam string password
+-- @tparam[opt] {string...} roles What this computer is for (it installs what they list).
 -- @treturn[1] table membership
 -- @treturn[2] nil
 -- @treturn[2] string error message
-function domain.join(server_id, hostname, user, password)
+function domain.join(server_id, hostname, user, password, roles)
   local result, err = domain.env.call(server_id, domain.PROTOCOL, "join",
-    { user = user, password = password, hostname = hostname })
+    { user = user, password = password, hostname = hostname, roles = roles })
   if not result then
     return nil, err
   end

@@ -78,6 +78,22 @@ return function(t)
     t.eq(seen.user, nil, "no shell without a login")
   end)
 
+  t.it("joining asks what the computer is for, by number", function()
+    local session = fake_session(t.fresh_import(), false)
+    local roles = {
+      { name = "storage-room", description = "a room" },
+      { name = "terminal", description = "a terminal" },
+    }
+    local picked = hidden_screen(function()
+      return t.with_input(function() return session.pick_role(roles) end, typed("9", "2"))
+    end)
+    t.eq(picked[1], "terminal", "a number out of range is asked again")
+    local none = hidden_screen(function()
+      return t.with_input(function() return session.pick_role(roles) end, typed(""))
+    end)
+    t.eq(#none, 0, "Enter alone picks no role")
+  end)
+
   t.it("server setup creates the domain and the server serves it to itself", function()
     local import = t.fresh_import()
     local setup = import("server_setup")

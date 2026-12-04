@@ -1,17 +1,37 @@
 -- Computer roles: what a computer is for, and installing and updating from the store.
 return function(t)
-  t.it("roles merge into the packages a computer should have", function()
-    local dir = t.fresh_import()("directory").new()
+  t.it("built-in roles come with BlockOS; admins add their own next to them", function()
+    local import = t.fresh_import()
+    local directory = import("directory")
+    directory.builtin_roles = {
+      { name = "storage-room", description = "a room", packages = { "storage-server", "storage" } },
+      { name = "terminal", description = "a terminal", packages = { "storage" } },
+    }
+    local dir = directory.new()
     assert(dir.create("home", "ann", "secret"))
     assert(dir.join(5, "room-1"))
-    assert(dir.role_set("storage-room", { "storage-server", "storage" }))
-    assert(dir.role_set("terminal", { "storage" }))
-    assert(dir.assign("room-1", { "storage-room", "terminal" }))
-    local config = dir.config_of("room-1")
-    t.eq(table.concat(config.packages, " "), "storage storage-server")
+    t.ok(not dir.role_set("terminal", { "x" }), "a built-in role cannot be changed")
+    t.ok(not dir.role_del("terminal"), "nor removed")
+    assert(dir.role_set("farm", { "farm-control" }))
+    assert(dir.assign("room-1", { "storage-room", "terminal", "farm" }))
+    t.eq(table.concat(dir.config_of("room-1").packages, " "), "farm-control storage storage-server")
     t.ok(not dir.assign("room-1", { "nope" }), "only existing roles")
-    assert(dir.role_del("terminal"))
-    t.eq(table.concat(dir.config_of("room-1").roles, " "), "storage-room")
+    local names = {}
+    for _, role in ipairs(dir.roles()) do
+      names[#names + 1] = role.name .. (role.is_builtin and "*" or "")
+    end
+    t.eq(table.concat(names, " "), "storage-room* terminal* farm", "built-in ones first")
+    assert(dir.role_del("farm"))
+    t.eq(table.concat(dir.config_of("room-1").roles, " "), "storage-room terminal")
+  end)
+
+  t.it("the shipped built-in roles name real packages and say what they are for", function()
+    local roles = dofile(fs.combine(t.repo, "packages/server/files/blockos/lib/builtin_roles.lua"))
+    t.ok(#roles > 0)
+    for _, role in ipairs(roles) do
+      t.ok(role.description and #role.description > 0, role.name .. " has a description")
+      t.ok(#role.packages > 0, role.name .. " installs something")
+    end
   end)
 
   -- A store index for packages built on the fly.

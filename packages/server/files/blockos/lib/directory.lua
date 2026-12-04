@@ -11,6 +11,9 @@
 
 local directory = {}
 
+--- The roles BlockOS comes with (tests replace them).
+directory.builtin_roles = import("builtin_roles")
+
 directory.ADMINS = "admins"
 directory.USERS = "users"
 --- Real seconds a login lasts.
@@ -315,16 +318,61 @@ function directory.new(data, sessions)
   end
 
   ---------------------------------------------------------------------------
-  -- Computer roles: what a computer is for, and so what it installs
+  -- Computer roles: what a computer is for, and so what it installs. Built-in roles
+  -- (builtin_roles) come with BlockOS; admins may add their own next to them.
   ---------------------------------------------------------------------------
 
-  --- Create or change a role.
+  local function builtin(name)
+    for _, role in ipairs(directory.builtin_roles) do
+      if role.name == name then
+        return role
+      end
+    end
+    return nil
+  end
+
+  --- A role by name: built-in or the admins' own.
+  -- @treturn table|nil { name, packages, description, is_builtin? }
+  function dir.role(name)
+    local found = builtin(name)
+    if found then
+      return { name = found.name, packages = found.packages, description = found.description,
+        is_builtin = true }
+    end
+    local own = d.roles[name]
+    return own and { name = name, packages = own.packages, description = own.description }
+  end
+
+  --- Every role, built-in ones first.
+  -- @treturn {table...}
+  function dir.roles()
+    local list = {}
+    for _, role in ipairs(directory.builtin_roles) do
+      list[#list + 1] = dir.role(role.name)
+    end
+    local own = {}
+    for name in pairs(d.roles) do
+      if not builtin(name) then
+        own[#own + 1] = name
+      end
+    end
+    table.sort(own)
+    for _, name in ipairs(own) do
+      list[#list + 1] = dir.role(name)
+    end
+    return list
+  end
+
+  --- Create or change one of the admins' own roles.
   -- @tparam string name e.g. "storage-room"
   -- @tparam {string...} packages
   -- @tparam[opt] string description
   function dir.role_set(name, packages, description)
     if not directory.is_name(name) then
       return nil, "role names are lower case letters, digits and dashes"
+    end
+    if builtin(name) then
+      return nil, name .. " comes with BlockOS and cannot be changed"
     end
     local list = {}
     for _, package_name in ipairs(packages) do
@@ -339,6 +387,9 @@ function directory.new(data, sessions)
   end
 
   function dir.role_del(name)
+    if builtin(name) then
+      return nil, name .. " comes with BlockOS and cannot be removed"
+    end
     if not d.roles[name] then
       return nil, "no role " .. tostring(name)
     end
@@ -360,7 +411,7 @@ function directory.new(data, sessions)
       return nil, "no computer called " .. tostring(hostname)
     end
     for _, role in ipairs(roles) do
-      if not d.roles[role] then
+      if not dir.role(role) then
         return nil, "no role " .. tostring(role)
       end
     end
@@ -374,7 +425,7 @@ function directory.new(data, sessions)
     local computer = d.computers[hostname] or {}
     local seen, packages = {}, {}
     for _, role in ipairs(computer.roles or {}) do
-      for _, package_name in ipairs((d.roles[role] or {}).packages or {}) do
+      for _, package_name in ipairs((dir.role(role) or {}).packages or {}) do
         if not seen[package_name] then
           seen[package_name] = true
           packages[#packages + 1] = package_name

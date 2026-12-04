@@ -1,7 +1,7 @@
 --- The server's handlers for `blockos.domain` (schemas in domain.OPS).
 --
 -- Who may call what:
---   anyone           join (with any user's password), login
+--   anyone           join (with any user's password, may pick roles), login, role_list
 --   joined computer  validate, resolve, service_find/register, status, groups_ensure,
 --                    config, leave (its computer token)
 --   logged-in user   logout, passwd (own), list
@@ -67,8 +67,21 @@ function server_handlers.new(dir, save)
     if not dir.check_password(args.user, args.password) then
       return nil, "wrong user name or password"
     end
-    return dir.join(ctx.sender, args.hostname)
+    for _, role in ipairs(args.roles or {}) do
+      if not dir.role(role) then
+        return nil, "no role " .. tostring(role)
+      end
+    end
+    local joined, err = dir.join(ctx.sender, args.hostname)
+    if joined and args.roles then
+      dir.assign(args.hostname, args.roles)
+    end
+    return joined, err
   end, true)
+
+  op("role_list", nil, function()
+    return dir.roles()
+  end)
 
   op("leave", computer, function(_, found)
     return dir.leave(found.hostname)
@@ -150,11 +163,7 @@ function server_handlers.new(dir, save)
 
   op("list", user, function()
     local result = { domain = dir.data.domain, users = {}, groups = {}, computers = {},
-      roles = {} }
-    for name, role in pairs(dir.data.roles) do
-      result.roles[#result.roles + 1] = { name = name, packages = role.packages,
-        description = role.description }
-    end
+      roles = dir.roles() }
     for name in pairs(dir.data.users) do
       result.users[#result.users + 1] = { name = name, groups = dir.groups_of(name) }
     end
@@ -171,7 +180,7 @@ function server_handlers.new(dir, save)
       result.computers[#result.computers + 1] = { hostname = name, id = found.id,
         status = dir.status[name], roles = found.roles or {} }
     end
-    for _, list in pairs({ result.users, result.groups, result.roles }) do
+    for _, list in pairs({ result.users, result.groups }) do
       table.sort(list, function(a, b) return a.name < b.name end)
     end
     table.sort(result.computers, function(a, b) return a.hostname < b.hostname end)

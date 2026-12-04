@@ -66,6 +66,27 @@ local function show(message, is_error)
   end
 end
 
+--- Ask what this computer is for. It installs what the role lists after joining.
+-- @tparam {table...} roles From domain.role_list.
+-- @treturn {string...} The chosen role (none: an empty list).
+function session.pick_role(roles)
+  print("What is this computer for?")
+  for index, role in ipairs(roles) do
+    print(string.format("%d  %s: %s", index, role.name, role.description or ""))
+  end
+  print("Enter  nothing special (a role can be given later)")
+  while true do
+    local answer = prompt("> ")
+    if answer == "" then
+      return {}
+    end
+    local role = roles[tonumber(answer)]
+    if role then
+      return { role.name }
+    end
+  end
+end
+
 --- Join a domain from this screen.
 -- @treturn boolean joined
 function session.join_screen()
@@ -79,9 +100,10 @@ function session.join_screen()
     return false
   end
   local hostname = prompt("Name for this computer: ")
+  local roles = session.pick_role(domain.role_list(server_id) or {})
   local user = prompt("Your user name: ")
   local password = prompt("Password: ", true)
-  local membership, err = domain.join(server_id, hostname, user, password)
+  local membership, err = domain.join(server_id, hostname, user, password, roles)
   if not membership then
     show(tostring(err), true)
     pause()

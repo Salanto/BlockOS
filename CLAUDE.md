@@ -74,6 +74,10 @@ misconfiguration and to make the network fun to run, not against adversaries.
 - **Packages:** one package per feature (`<feature>`: its protocol, commands, screens), plus
   `<feature>-server` when the feature serves something; the server package depends on its
   client package. The base is only what every computer needs. No other package kinds.
+- **Computer roles** say what a computer is for and so what it installs. The roles BlockOS
+  comes with live in one file (`server/lib/builtin_roles.lua`): a feature that needs a
+  new kind of computer adds its role there, with a description in players' words (the
+  join screen shows it). Admins may add their own roles but not change the built-in ones.
 - **Permissions:** domain admins may do everything. A feature that needs its own groups
   declares them in its manifest and the server creates them; there is no setup step.
 - **Speed is a requirement.** Nothing a player waits for runs on a fixed slow round: changes
