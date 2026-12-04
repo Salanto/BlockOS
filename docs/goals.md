@@ -31,7 +31,11 @@ Crafting comes after storage has been played in-game; storage is not shaped arou
   hold any mix of storage systems: chests, barrels, Colossal Chests, Sophisticated Storage
   and Create vaults first; AE2 later (we have no AE2 controller yet, and it needs Advanced
   Peripherals' ME Bridge). Every system looks the same to the rest of BlockOS: it lists
-  items, takes items, gives items.
+  items, takes items, gives items. A Sophisticated Storage Controller shows up in CC as one
+  inventory over all its linked storage (confirmed in-game), so a whole Sophisticated room
+  needs a single modem.
+- **Sort.** A sort command packs storage for space: merges partial stacks, frees slots,
+  and puts items back where they belong.
 - **One network of rooms.** Players see one catalogue over every room. Each room may sit on
   its own cable (a subnet: fast to read, simple to build). Items cross between two cables
   through an **exchange**: one chest with a modem on each cable (CC can only push between
@@ -99,6 +103,9 @@ Iron Chests, Ender Storage, Mekanism, XNet, Pipez, Integrated Dynamics. CC:Tweak
 Advanced Peripherals are not in the stock pack either: our server adds both (confirmed).
 
 ## Open questions
+
+- LaserIO's range on our server (not needed until links).
+- How fast one computer reads a room: measure once a room exists.
 
 - How a room computer knows which inventories are its own when rooms share one cable
   (with one cable per room, the answer is simply everything on that cable).
