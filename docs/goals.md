@@ -54,7 +54,9 @@ Crafting comes after storage has been played in-game; storage is not shaped arou
   Bridge with item P2P tunnels, LaserIO, Create trains. There is no ender chest mod.
 - **Terminals** are a first-class thing, not something built from chest roles: an input
   chest (whatever goes in is stored) and an output chest (whatever is fetched comes out),
-  next to a computer or reached from a pocket computer. Setting one up is one step.
+  next to a computer or reached from a pocket computer. Setting one up is one step. Both
+  chests sit on a room's cable (a wired modem each): we assume items never move between
+  inventories attached straight to a computer's sides, so every move goes over a cable.
 
 ## Speed
 

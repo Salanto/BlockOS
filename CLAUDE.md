@@ -92,8 +92,10 @@ misconfiguration and to make the network fun to run, not against adversaries.
   base logs and reboots with a growing delay, never to a plain shell. Fixes arrive as a new
   (or pinned previous) version from the server; repair is the install floppy.
 - **Wireless first:** computers talk over wireless/ender modems; cables only where CC needs
-  them (inventories a computer moves items between). Building a room or terminal should
-  need as little cabling as possible.
+  them: every inventory items move into or out of is on a wired modem, on the same cable
+  as the other end of the move (never rely on pushes between blocks attached straight to
+  a computer's sides). Building a room or terminal should need as little cabling as
+  possible.
 
 ## Working rules
 
