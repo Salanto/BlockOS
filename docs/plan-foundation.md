@@ -16,7 +16,7 @@ next starts. Nothing is pushed or released until the user says so.
 | `storage-server` | a room computer | the room service: reads its cable, keeps counts, watches inputs, moves items, sort |
 
 One base package instead of v1's core + net + domain: every computer needs all of it, and
-the floppy no longer carries it (see Bootstrap). It can be split later if it grows.
+the install script fetches it (see step 5). It can be split later if it grows.
 
 ## Reused from v1 (`archive/v1`), read and copied, then trimmed
 
@@ -57,7 +57,7 @@ Install CraftOS-PC on Windows; make `tools/test.sh` run from Git Bash with `CRAF
   space, write the state file, swap `/blockos` -> delete old; the loader finishes a swap
   cut short. No old copy is kept.
 - `tools/build.lua` (runs in CraftOS-PC) builds `*.pkg`, `index.lua` (version, size, sum
-  per package) and the floppy image.
+  per package) and the install script.
 - Specs: install, upgrade, interrupted swap, refused when space is short.
 
 ### 3. Network
@@ -83,9 +83,11 @@ Install CraftOS-PC on Windows; make `tools/test.sh` run from Git Bash with `CRAF
   server raises problems as alerts.
 - Specs: join, login, token check, name lookup, group check, feature groups from a manifest.
 
-### 5. Bootstrap floppy and the package store
-- The floppy holds only `startup.lua` (the bootstrap, a few hundred lines with a minimal
-  fetch client) and nothing else. First boot asks one question:
+### 5. Install command and the package store
+- No floppy. Every computer starts with one command:
+  `wget run https://github.com/Salanto/BlockOS/releases/latest/download/install.lua`
+  (a small script with a minimal fetch client; the plain release download link, never
+  `api.github.com`). It asks one question:
   - **Become the server:** download `server` + `base` from GitHub releases
     (`releases/latest/download/...`, never `api.github.com`), install, create the admin.
   - **Join:** find the server over rednet, log in, fetch `base` from it, install, join.
@@ -133,7 +135,8 @@ Install CraftOS-PC on Windows; make `tools/test.sh` run from Git Bash with `CRAF
 - Specs: app with `t.with_input` against a fake room; terminal setup with fake chests.
 
 ### 9. Milestone check (in-game, user)
-Fresh world computer: floppy -> become the server; second computer: floppy -> join; third:
+Fresh world computer: install command -> become the server; second computer: install
+command -> join; third:
 join, role "storage room" installs `storage-server`; place chests and a terminal; measure:
 input emptied, fetch arrives, catalogue updates (targets: about a second each).
 
@@ -143,5 +146,5 @@ input emptied, fetch arrives, catalogue updates (targets: about a second each).
 - No catalogue coordinator for now: clients find rooms through the server's service
   records and subscribe to each room's change events; routing between rooms comes with
   exchanges, after the milestone.
-- Packages uncompressed at first (the floppy only holds the bootstrap).
+- Packages uncompressed at first.
 - GPS, boards, desktop, exchanges and links come after the milestone.

@@ -90,7 +90,8 @@ misconfiguration and to make the network fun to run, not against adversaries.
   are atomic (stage, compile-check, swap; an interrupted swap is finished at boot); a
   crashing service is restarted with backoff, then marked failed and alerted; a crashing
   base logs and reboots with a growing delay, never to a plain shell. Fixes arrive as a new
-  (or pinned previous) version from the server; repair is the install floppy.
+  (or pinned previous) version from the server; repair is running the install command
+  again (`wget run .../install.lua`).
 - **Wireless first:** computers talk over wireless/ender modems; cables only where CC needs
   them: every inventory items move into or out of is on a wired modem, on the same cable
   as the other end of the move (never rely on pushes between blocks attached straight to
