@@ -129,7 +129,9 @@ Readability comes first. Based on the Olivine Labs and LuaRocks Lua style guides
 ## Testing
 
 - Tests run inside CraftOS-PC with the real CC APIs: `tools/test.sh [advanced|basic|both]`
-  (set `CRAFTOS` to the CraftOS-PC binary). Run them locally before committing; CI runs
+  (Git Bash on Windows finds the portable build in `%LOCALAPPDATA%\Programs\CraftOS-PC`;
+  elsewhere set `CRAFTOS`). Lint with `luacheck .` (Windows:
+  `%LOCALAPPDATA%\Programs\luacheck\luacheck.exe`). Run both before every commit; CI runs
   both computer types and luacheck on every push.
 - Specs live in `tests/*_spec.lua` and return `function(t)`; use `t.it`, `t.ok`, `t.eq`,
   `t.skip`, `t.with_input()` (type into prompts), `t.fake_peripherals`, `t.sandbox`.

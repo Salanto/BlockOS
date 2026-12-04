@@ -9,7 +9,8 @@
 # given, the computer's /out directory is copied there afterwards.
 # Exits non-zero if the program failed.
 #
-# Environment: CRAFTOS (default "craftos"), CRAFTOS_TIMEOUT (seconds, default 600).
+# Environment: CRAFTOS (default "craftos", or the portable Windows build, see below),
+# CRAFTOS_TIMEOUT (seconds, default 600).
 set -euo pipefail
 
 if [ "$#" -lt 3 ]; then
@@ -23,6 +24,12 @@ shift 2
 
 repo_dir=$(cd "$(dirname "$0")/.." && pwd)
 craftos=${CRAFTOS:-craftos}
+# On Windows (Git Bash) the portable build in %LOCALAPPDATA%\Programs\CraftOS-PC is used
+# when craftos is not on the PATH.
+windows_craftos="${LOCALAPPDATA:-}/Programs/CraftOS-PC/CraftOS-PC_console.exe"
+if ! command -v "$craftos" >/dev/null 2>&1 && [ -f "$windows_craftos" ]; then
+  craftos=$windows_craftos
+fi
 timeout_seconds=${CRAFTOS_TIMEOUT:-600}
 
 data_dir=$(mktemp -d)
