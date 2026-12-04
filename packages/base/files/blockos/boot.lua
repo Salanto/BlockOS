@@ -1,4 +1,6 @@
--- BlockOS kernel entry point, run by the loader (/startup.lua) with the tree's path.
+-- The BlockOS supervisor: run by the loader (/startup.lua) with the tree's path. It is
+-- not an OS kernel (CC:Tweaked is): it starts and supervises services and the session
+-- inside this one Lua VM.
 --
 -- Sets up `import` (the module loader) and the `blockos` table, tidies writes that were
 -- cut short, then runs the services and the session side by side in one scheduler. It
@@ -32,7 +34,7 @@ local scheduler = import("scheduler")
 local services = import("services")
 
 fsx.finish_interrupted_writes(paths.top("etc/blockos"))
-log.write("INFO", "kernel", "booting")
+log.write("INFO", "supervisor", "booting")
 
 local tasks = scheduler.new()
 local supervisor = services.new(tasks)

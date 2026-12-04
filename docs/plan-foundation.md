@@ -10,7 +10,7 @@ next starts. Nothing is pushed or released until the user says so.
 
 | Package | On | What it holds |
 |---|---|---|
-| `base` | every computer | loader, kernel (import, scheduler, services, log, config, files), installer, network (modems, messages, rpc), domain client (join, login, names, computer roles, status) |
+| `base` | every computer | loader, supervisor (import, scheduler, services, log, config, files), installer, network (modems, messages, rpc), domain client (join, login, names, computer roles, status) |
 | `server` | the BlockOS server | directory (users, groups, computers, roles), sessions, names, package store, alerts hub with Discord |
 | `storage` | players' computers, terminals | storage protocol, the storage app (catalogue, search, fetch), terminal app |
 | `storage-server` | a room computer | the room service: reads its cable, keeps counts, watches inputs, moves items, sort |
@@ -37,8 +37,8 @@ the floppy no longer carries it (see Bootstrap). It can be split later if it gro
 Install CraftOS-PC on Windows; make `tools/test.sh` run from Git Bash with `CRAFTOS` set
 (patch `tools/craftos-run.sh` where Windows differs). The harness spec passes locally.
 
-### 1. Kernel
-- `/startup.lua` is the loader: finish an interrupted swap, run the kernel, and on a crash
+### 1. Supervisor
+- `/startup.lua` is the loader: finish an interrupted swap, run the supervisor (`boot.lua`), and on a crash
   log it and reboot after a growing delay (5 s, 10 s, ... capped at 5 min; reset after 10
   minutes up). Never a plain shell. The loader is part of `base` and is updated like
   everything else (written atomically).
@@ -139,7 +139,7 @@ input emptied, fetch arrives, catalogue updates (targets: about a second each).
 
 ## Decisions taken in this plan (say if any is wrong)
 
-- One `base` package (kernel, network, domain client) instead of three.
+- One `base` package (supervisor, network, domain client) instead of three.
 - No catalogue coordinator for now: clients find rooms through the server's service
   records and subscribe to each room's change events; routing between rooms comes with
   exchanges, after the milestone.

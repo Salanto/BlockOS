@@ -4,8 +4,8 @@
 -- self-contained (no import). It:
 --   1. finishes an install whose swap was cut short (see installer), or drops one that
 --      never got that far,
---   2. runs the kernel,
---   3. when the kernel crashes or returns: logs it, waits and reboots, waiting longer
+--   2. runs the supervisor (/blockos/boot.lua),
+--   3. when the supervisor crashes or returns: logs it, waits and reboots, waiting longer
 --      after each crash in a row. It never leaves a plain shell behind.
 --
 -- There is no rollback and no safe mode: a bad version is fixed by installing a better
@@ -132,13 +132,13 @@ if not swapped then
 end
 
 local ok, err = pcall(function()
-  local kernel, load_error = loadfile(ROOT .. "/boot.lua", nil, _ENV)
-  if not kernel then
+  local supervisor, load_error = loadfile(ROOT .. "/boot.lua", nil, _ENV)
+  if not supervisor then
     error(load_error, 0)
   end
-  kernel(ROOT)
+  supervisor(ROOT)
 end)
-local message = ok and "the kernel stopped" or tostring(err)
+local message = ok and "the supervisor stopped" or tostring(err)
 log_crash(message)
 local delay = record_crash(os.epoch("utc"))
 pcall(function()

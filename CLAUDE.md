@@ -135,8 +135,8 @@ Readability comes first. Based on the Olivine Labs and LuaRocks Lua style guides
   both computer types and luacheck on every push.
 - Specs live in `tests/*_spec.lua` and return `function(t)`; use `t.it`, `t.ok`, `t.eq`,
   `t.skip`, `t.with_input()` (type into prompts), `t.fake_peripherals`, `t.sandbox`.
-  `t.fresh_import()` loads modules from `packages/*/files/blockos/{kernel,lib}`; adapt it
-  once the new module loader exists.
+  `t.fresh_import()` loads modules from `packages/*/files/blockos/lib` with every path
+  inside the sandbox.
 - The runner simulates a basic computer with a terminal whose `isColour()` is false.
 - CraftOS-PC does not emulate turtles: test turtle logic with a stub `turtle` table and
   check real behaviour in-game.

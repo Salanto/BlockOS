@@ -16,14 +16,11 @@ local REPORT_FILE = "/test-report.txt"
 -- Written line by line, so a run that hangs still shows where (tools/craftos-run.sh).
 local PROGRESS_FILE = "/test-progress.txt"
 
--- Every package's kernel/ and lib/ directory, like /blockos/kernel and /blockos/lib
--- on an installed computer.
+-- Every package's lib/ directory, like /blockos/lib on an installed computer.
 local function module_dirs()
   local dirs = {}
   for _, package_name in ipairs(fs.list(fs.combine(repo_dir, "packages"))) do
-    for _, kind in ipairs({ "kernel", "lib" }) do
-      dirs[#dirs + 1] = "packages/" .. package_name .. "/files/blockos/" .. kind
-    end
+    dirs[#dirs + 1] = "packages/" .. package_name .. "/files/blockos/lib"
   end
   return dirs
 end
