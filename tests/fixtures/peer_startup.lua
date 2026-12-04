@@ -31,7 +31,7 @@ local function new_import()
   return import
 end
 
-local current, filter = nil, nil
+local current, filter, owner = nil, nil, nil
 while true do
   local event = table.pack(os.pullEventRaw())
   if event[1] == "rednet_message" and event[4] == "blockos.test.run" then
@@ -40,13 +40,32 @@ while true do
     end
     local env = setmetatable({ import = new_import() }, { __index = _G })
     local chunk, load_error = load(event[3], "=peer script", "t", env)
-    current, filter = chunk and coroutine.create(chunk) or nil, nil
-    rednet.send(event[2], chunk and "started" or tostring(load_error), "blockos.test.ack")
-    event = { n = 0 }
+    current, filter, owner = nil, nil, event[2]
+    local answer = tostring(load_error)
+    if chunk then
+      -- Run the script up to its first wait before saying it started, so whatever it
+      -- sets up (a server, a hosted name) is there when the spec goes on.
+      current = coroutine.create(chunk)
+      local ok, result = coroutine.resume(current)
+      if not ok then
+        answer, current = tostring(result), nil
+      else
+        answer, filter = "started", result
+        if coroutine.status(current) == "dead" then
+          current = nil
+        end
+      end
+    end
+    rednet.send(owner, answer, "blockos.test.ack")
+    event = nil
   end
-  if current and (filter == nil or filter == event[1]) then
+  if event and current and (filter == nil or filter == event[1]) then
     local ok, result = coroutine.resume(current, table.unpack(event, 1, event.n))
-    if not ok or coroutine.status(current) == "dead" then
+    if not ok then
+      -- The spec that sent the script can read this with t.peer_error().
+      rednet.send(owner, tostring(result), "blockos.test.error")
+      current = nil
+    elseif coroutine.status(current) == "dead" then
       current = nil
     else
       filter = result

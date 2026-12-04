@@ -161,6 +161,14 @@ function t.peer(source)
   error("the peer computer did not answer", 2)
 end
 
+--- The error the peer's script stopped with, if it did (waits up to `seconds`).
+-- @tparam[opt] number seconds
+-- @treturn string|nil
+function t.peer_error(seconds)
+  local _, message = rednet.receive("blockos.test.error", seconds or 0.2)
+  return message
+end
+
 --- Empty the sandbox directory.
 function t.reset_sandbox()
   if fs.exists(SANDBOX) then
