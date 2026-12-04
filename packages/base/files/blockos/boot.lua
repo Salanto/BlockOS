@@ -1,0 +1,58 @@
+-- BlockOS kernel entry point, run by the loader (/startup.lua) with the tree's path.
+--
+-- Sets up `import` (the module loader) and the `blockos` table, tidies writes that were
+-- cut short, then runs the services and the session side by side in one scheduler. It
+-- never returns on purpose: if it does, the loader logs it and reboots.
+
+local root = ... or "/blockos"
+
+-- import(name): load /blockos/lib/<name>.lua once. Modules share the global
+-- environment but set no globals of their own (luacheck checks that).
+local loaded = {}
+local function import(name)
+  local module = loaded[name]
+  if module ~= nil then
+    return module
+  end
+  local path = fs.combine(root, "lib/" .. name .. ".lua")
+  local chunk, load_error = loadfile(path, "t", _ENV)
+  if not chunk then
+    error("cannot load module " .. name .. ": " .. tostring(load_error), 2)
+  end
+  module = chunk(name)
+  loaded[name] = module
+  return module
+end
+_G.import = import
+
+local fsx = import("fsx")
+local log = import("log")
+local paths = import("paths")
+local scheduler = import("scheduler")
+local services = import("services")
+
+fsx.finish_interrupted_writes(paths.top("etc/blockos"))
+log.write("INFO", "kernel", "booting")
+
+local tasks = scheduler.new()
+local supervisor = services.new(tasks)
+
+--- What programs may use. More is added as BlockOS grows (the user, the network).
+_G.blockos = {
+  services = supervisor,
+  spawn = tasks.spawn,
+}
+
+supervisor.start_all(paths.services())
+
+-- The session. Until login exists (foundation step 4) it is the CraftOS shell; when
+-- it ends the computer restarts, so nobody is left without BlockOS running.
+tasks.spawn("session", function()
+  term.clear()
+  term.setCursorPos(1, 1)
+  os.run({}, "/rom/programs/shell.lua")
+  os.reboot()
+end, { terminate = true })
+
+tasks.run()
+error("every task ended", 0)
