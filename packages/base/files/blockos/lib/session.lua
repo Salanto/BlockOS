@@ -18,12 +18,21 @@ session.env = {
   run_shell = function()
     os.run({ shell = shell, multishell = multishell }, "/rom/programs/shell.lua")
   end,
+  reboot = function() os.reboot() end,
   -- The server package's setup, when it is installed: function() -> ok, err.
   server_setup = function()
     local found, server = pcall(import, "server_setup")
     return found and server.interactive or nil
   end,
 }
+
+-- Keep a message on screen for a moment. sleep() swallows keys pressed meanwhile, so
+-- there is no sleep at all when there is no pause.
+local function pause()
+  if session.PAUSE > 0 then
+    sleep(session.PAUSE)
+  end
+end
 
 -- read() that ignores Ctrl+T: terminate never leaves this screen.
 local function prompt(label, hide)
@@ -66,7 +75,7 @@ function session.join_screen()
   local server_id = domain.find_server(name ~= "" and name or nil)
   if not server_id then
     show("No BlockOS server answered. Is it on, and in modem range?", true)
-    sleep(session.PAUSE)
+    pause()
     return false
   end
   local hostname = prompt("Name for this computer: ")
@@ -75,11 +84,11 @@ function session.join_screen()
   local membership, err = domain.join(server_id, hostname, user, password)
   if not membership then
     show(tostring(err), true)
-    sleep(session.PAUSE)
+    pause()
     return false
   end
   show("Joined " .. membership.domain .. " as " .. membership.hostname .. ".")
-  sleep(session.PAUSE)
+  pause()
   return true
 end
 
@@ -102,7 +111,7 @@ function session.login_screen()
       }
     end
     show(tostring(err), true)
-    sleep(session.PAUSE)
+    pause()
   end
 end
 
@@ -130,7 +139,7 @@ function session.run_once()
       local ok, err = setup()
       if not ok then
         show(tostring(err), true)
-        sleep(session.PAUSE)
+        pause()
       end
     elseif choice == "j" then
       session.join_screen()
@@ -144,6 +153,10 @@ function session.run_once()
   session.env.run_shell()
   pcall(domain.call, "logout")
   blockos.user = nil
+  if blockos.restart_after_logout then
+    -- An update was installed while someone was logged in (see the roles service).
+    session.env.reboot()
+  end
 end
 
 --- The session task: rounds forever.

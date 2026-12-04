@@ -67,6 +67,7 @@ function directory.new(data, sessions)
   d.groups = d.groups or {}
   d.computers = d.computers or {}
   d.services = d.services or {}
+  d.roles = d.roles or {}
   d.groups[directory.ADMINS] = d.groups[directory.ADMINS]
     or { members = {}, description = "May do everything" }
 
@@ -311,6 +312,77 @@ function directory.new(data, sessions)
     end
     table.sort(list, function(a, b) return a.hostname < b.hostname end)
     return list
+  end
+
+  ---------------------------------------------------------------------------
+  -- Computer roles: what a computer is for, and so what it installs
+  ---------------------------------------------------------------------------
+
+  --- Create or change a role.
+  -- @tparam string name e.g. "storage-room"
+  -- @tparam {string...} packages
+  -- @tparam[opt] string description
+  function dir.role_set(name, packages, description)
+    if not directory.is_name(name) then
+      return nil, "role names are lower case letters, digits and dashes"
+    end
+    local list = {}
+    for _, package_name in ipairs(packages) do
+      if not directory.is_name(package_name) then
+        return nil, "bad package name: " .. tostring(package_name)
+      end
+      list[#list + 1] = package_name
+    end
+    table.sort(list)
+    d.roles[name] = { packages = list, description = description }
+    return true
+  end
+
+  function dir.role_del(name)
+    if not d.roles[name] then
+      return nil, "no role " .. tostring(name)
+    end
+    d.roles[name] = nil
+    for _, computer in pairs(d.computers) do
+      for index = #(computer.roles or {}), 1, -1 do
+        if computer.roles[index] == name then
+          table.remove(computer.roles, index)
+        end
+      end
+    end
+    return true
+  end
+
+  --- Give a computer its roles (replaces what it had; empty clears them).
+  function dir.assign(hostname, roles)
+    local computer = d.computers[hostname]
+    if not computer then
+      return nil, "no computer called " .. tostring(hostname)
+    end
+    for _, role in ipairs(roles) do
+      if not d.roles[role] then
+        return nil, "no role " .. tostring(role)
+      end
+    end
+    computer.roles = roles
+    return true
+  end
+
+  --- What a computer should have installed: every package its roles list.
+  -- @treturn table { roles = { name... }, packages = { name... } }
+  function dir.config_of(hostname)
+    local computer = d.computers[hostname] or {}
+    local seen, packages = {}, {}
+    for _, role in ipairs(computer.roles or {}) do
+      for _, package_name in ipairs((d.roles[role] or {}).packages or {}) do
+        if not seen[package_name] then
+          seen[package_name] = true
+          packages[#packages + 1] = package_name
+        end
+      end
+    end
+    table.sort(packages)
+    return { roles = computer.roles or {}, packages = packages }
   end
 
   return dir

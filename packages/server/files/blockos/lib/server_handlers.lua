@@ -3,9 +3,10 @@
 -- Who may call what:
 --   anyone           join (with any user's password), login
 --   joined computer  validate, resolve, service_find/register, status, groups_ensure,
---                    leave (its computer token)
+--                    config, leave (its computer token)
 --   logged-in user   logout, passwd (own), list
---   admins           user_add, user_del, passwd (anyone's), group_member
+--   admins           user_add, user_del, passwd (anyone's), group_member, role_set,
+--                    role_del, assign
 -- @module server_handlers
 
 local domain = import("domain")
@@ -131,8 +132,29 @@ function server_handlers.new(dir, save)
     return dir.group_member(args.group, args.user, args.is_member)
   end, true)
 
+  op("role_set", admin, function(args)
+    return dir.role_set(args.name, args.packages, args.description)
+  end, true)
+
+  op("role_del", admin, function(args)
+    return dir.role_del(args.name)
+  end, true)
+
+  op("assign", admin, function(args)
+    return dir.assign(args.hostname, args.roles)
+  end, true)
+
+  op("config", computer, function(_, found)
+    return dir.config_of(found.hostname)
+  end)
+
   op("list", user, function()
-    local result = { domain = dir.data.domain, users = {}, groups = {}, computers = {} }
+    local result = { domain = dir.data.domain, users = {}, groups = {}, computers = {},
+      roles = {} }
+    for name, role in pairs(dir.data.roles) do
+      result.roles[#result.roles + 1] = { name = name, packages = role.packages,
+        description = role.description }
+    end
     for name in pairs(dir.data.users) do
       result.users[#result.users + 1] = { name = name, groups = dir.groups_of(name) }
     end
@@ -147,9 +169,9 @@ function server_handlers.new(dir, save)
     end
     for name, found in pairs(dir.data.computers) do
       result.computers[#result.computers + 1] = { hostname = name, id = found.id,
-        status = dir.status[name] }
+        status = dir.status[name], roles = found.roles or {} }
     end
-    for _, list in pairs({ result.users, result.groups }) do
+    for _, list in pairs({ result.users, result.groups, result.roles }) do
       table.sort(list, function(a, b) return a.name < b.name end)
     end
     table.sort(result.computers, function(a, b) return a.hostname < b.hostname end)

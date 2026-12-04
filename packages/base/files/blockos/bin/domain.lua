@@ -6,6 +6,10 @@
 --   domain user remove <name>       remove a user (admins)
 --   domain passwd [<name>]          change your password (admins: anyone's)
 --   domain group <group> add|remove <user>   change a group (admins)
+--   domain roles                    computer roles and the packages they install
+--   domain role set <role> <package...>      create or change a role (admins)
+--   domain role remove <role>       (admins)
+--   domain assign <computer> [<role>...]      give a computer its roles (admins)
 --   domain leave                    take this computer out of the domain
 
 local args = { ... }
@@ -43,6 +47,12 @@ local function list(what)
   if not result then
     return fail(err)
   end
+  if what == "roles" then
+    for _, role in ipairs(result.roles) do
+      print(string.format("%-16s %s", role.name, table.concat(role.packages, ", ")))
+    end
+    return
+  end
   if what == "users" then
     for _, user in ipairs(result.users) do
       print(string.format("%-16s %s", user.name, table.concat(user.groups, ", ")))
@@ -51,7 +61,8 @@ local function list(what)
     for _, computer in ipairs(result.computers) do
       local status = computer.status
       local state = status and (#(status.problems or {}) > 0 and "problems" or "ok") or "-"
-      print(string.format("%-16s #%-5d %s", computer.hostname, computer.id, state))
+      print(string.format("%-16s #%-5d %-8s %s", computer.hostname, computer.id, state,
+        table.concat(computer.roles or {}, ", ")))
     end
   end
 end
@@ -68,7 +79,7 @@ end
 local command = args[1]
 if command == nil then
   show_status()
-elseif command == "users" or command == "computers" then
+elseif command == "users" or command == "computers" or command == "roles" then
   list(command)
 elseif command == "user" and args[2] == "add" and args[3] then
   local password, err = ask_password("Password for " .. args[3] .. ": ")
@@ -87,10 +98,21 @@ elseif command == "passwd" then
 elseif command == "group" and args[2] and (args[3] == "add" or args[3] == "remove") and args[4] then
   run("group_member", { group = args[2], user = args[4], is_member = args[3] == "add" },
     "Done.")
+elseif command == "role" and args[2] == "set" and args[3] then
+  run("role_set", { name = args[3], packages = { table.unpack(args, 4) } },
+    "Role " .. args[3] .. " saved. Its computers install it within half an hour"
+    .. " (or at once with pkg update).")
+elseif command == "role" and args[2] == "remove" and args[3] then
+  run("role_del", { name = args[3] }, "Role " .. args[3] .. " removed.")
+elseif command == "assign" and args[2] then
+  run("assign", { hostname = args[2], roles = { table.unpack(args, 3) } },
+    args[2] .. " now has: " .. (args[3] and table.concat(args, ", ", 3) or "no roles") .. ".")
 elseif command == "leave" then
   domain.leave()
   print("This computer left the domain.")
 else
-  print("Usage: domain [users | computers | user add|remove <name> | passwd [<name>]")
-  print("              | group <group> add|remove <user> | leave]")
+  print("Usage: domain [users | computers | roles | user add|remove <name>")
+  print("  | passwd [<name>] | group <group> add|remove <user>")
+  print("  | role set <role> <package...> | role remove <role>")
+  print("  | assign <computer> [<role>...] | leave]")
 end

@@ -40,6 +40,14 @@ domain.OPS = {
   passwd = { name = { type = "string", optional = true, max = 24 }, password = SECRET },
   group_member = { group = NAME, user = NAME, is_member = "boolean" },
   list = {},
+  role_set = {
+    name = NAME,
+    packages = "table",
+    description = { type = "string", optional = true, max = 80 },
+  },
+  role_del = { name = NAME },
+  assign = { hostname = NAME, roles = "table" },
+  config = {},
 }
 
 --- What the client does over the network (tests replace these).
@@ -171,6 +179,12 @@ end
 -- @tparam {table...} groups { { name, everyone?, description? } }
 function domain.ensure_groups(groups)
   return call("groups_ensure", { groups = groups })
+end
+
+--- What this computer's roles say it should have installed.
+-- @treturn[1] table { roles, packages }
+function domain.config()
+  return call("config", {})
 end
 
 --- Call any domain operation as this computer (admin tools).
