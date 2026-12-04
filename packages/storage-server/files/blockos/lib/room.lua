@@ -33,7 +33,16 @@ function room.new(options)
     counts = {},      -- [key] = items in storage
     details = {},     -- [key] = { label, max }
     changed = {},     -- [key] = count, not yet sent to subscribers
+    finds = {},       -- [id] = { before = { [name] = total }, touched = { [name] = true } }
   }
+
+  -- An inventory the room moved items into or out of: no answer to "which chest did the
+  -- player just use?" (see find_start).
+  local function touch(name)
+    for _, find in pairs(self.finds) do
+      find.touched[name] = true
+    end
+  end
 
   local busy = false
   --- Run a move on its own: moves take turns.
@@ -227,6 +236,8 @@ function room.new(options)
             left = left - moved
             stored = stored + moved
             touched[target] = true
+            touch(target)
+            touch(input)
           end
         end
       end
@@ -261,6 +272,8 @@ function room.new(options)
         moved = ok and moved or 0
         if moved > 0 then
           moved_total = moved_total + moved
+          touch(source.name)
+          touch(to)
           local stack = self.inventories[source.name].slots[source.slot]
           stack.count = stack.count - moved
           if stack.count <= 0 then
@@ -307,6 +320,8 @@ function room.new(options)
               into.count, from.count = into.count + moved, from.count - moved
               moved_total = moved_total + moved
               touched[into.name], touched[from.name] = true, true
+              touch(into.name)
+              touch(from.name)
             end
           end
         end
@@ -339,6 +354,60 @@ function room.new(options)
     local changes = self.changed
     self.changed = {}
     return changes
+  end
+
+  -- How many items each inventory holds right now (read live).
+  local function live_totals()
+    local totals = {}
+    for _, name in ipairs(self.names()) do
+      local ok, slots = pcall(function() return api.wrap(name).list() end)
+      local total = 0
+      for _, stack in pairs(ok and slots or {}) do
+        total = total + stack.count
+      end
+      totals[name] = total
+    end
+    return totals
+  end
+
+  --- Find a chest, step 1: remember what every inventory holds.
+  -- @treturn string The search's id (several players may search at once).
+  function self.find_start()
+    local id = string.format("f%d", math.random(0, 0x7fffffff))
+    self.finds[id] = { before = live_totals(), touched = {} }
+    return id
+  end
+
+  --- Find a chest, step 2: the inventories whose contents changed since step 1, not
+  -- counting the room's own moves.
+  -- @tparam string id From find_start.
+  -- @treturn {string...}
+  function self.find_finish(id)
+    local find = self.finds[id]
+    self.finds[id] = nil
+    if not find then
+      return {}
+    end
+    local changed = {}
+    for name, total in pairs(live_totals()) do
+      if find.before[name] ~= nil and find.before[name] ~= total and not find.touched[name] then
+        changed[#changed + 1] = name
+      end
+    end
+    table.sort(changed)
+    return changed
+  end
+
+  --- Give inventories their roles (a terminal's input and output).
+  -- @tparam table roles [name] = "input" | "output" | nil (back to storage)
+  function self.set_roles(roles)
+    for name, role in pairs(roles) do
+      self.roles[name] = role or nil
+      if self.inventories[name] then
+        self.inventories[name].role = role or "storage"
+      end
+    end
+    recount()
   end
 
   --- The input inventories.

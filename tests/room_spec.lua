@@ -115,7 +115,7 @@ return function(t)
     })
     import("room").env.api = api
     import("fsx").write_table(import("paths").state("room"),
-      { roles = { input = "input", out = "output" } })
+      { terminals = { ["terminal-1"] = { input = "input", output = "out" } } })
     import("fsx").write_table(import("paths").state("domain"), { domain = "home",
       server_id = os.getComputerID(), hostname = "room-1", computer_token = "x" })
     local domain = import("domain")

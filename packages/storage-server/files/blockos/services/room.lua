@@ -2,8 +2,8 @@
 -- empties the input chests into storage every half second, answers requests
 -- (blockos.storage) and pushes count changes to the computers watching.
 --
--- Input and output chests are set in etc/blockos/room: { roles = { [name] = "input" |
--- "output" } } (terminal setup fills it in).
+-- etc/blockos/room keeps the terminals and so which chests are inputs and outputs:
+-- { terminals = { [terminal name] = { input, output } } } (terminal setup fills it in).
 local domain = import("domain")
 local fsx = import("fsx")
 local paths = import("paths")
@@ -24,8 +24,18 @@ return {
   name = "room",
   description = "Counts this storage room's chests, stores inputs, delivers items",
   run = function(ctx)
-    local config = fsx.read_table(paths.state("room")) or {}
-    local the_room = room.new({ roles = config.roles })
+    local config_path = paths.state("room")
+    local config = fsx.read_table(config_path) or {}
+    config.terminals = config.terminals or {}
+    local function roles_of_terminals()
+      local roles = {}
+      for _, terminal in pairs(config.terminals) do
+        roles[terminal.input] = "input"
+        roles[terminal.output] = "output"
+      end
+      return roles
+    end
+    local the_room = room.new({ roles = roles_of_terminals() })
     local hostname = (domain.membership() or {}).hostname or ("#" .. os.getComputerID())
     the_room.read_all()
     local count = 0
@@ -70,6 +80,52 @@ return {
           return nil, fetch_error
         end
         return { moved = moved }
+      end),
+      find_start = rpc.handler(storage.OPS.find_start, function(request)
+        local user, err = require_user(request)
+        if not user then
+          return nil, err
+        end
+        return { id = the_room.find_start() }
+      end),
+      find_finish = rpc.handler(storage.OPS.find_finish, function(request, args)
+        local user, err = require_user(request)
+        if not user then
+          return nil, err
+        end
+        return { changed = the_room.find_finish(args.id) }
+      end),
+      terminal_set = rpc.handler(storage.OPS.terminal_set, function(request, args)
+        local user, err = require_user(request)
+        if not user then
+          return nil, err
+        end
+        local names = {}
+        for _, name in ipairs(the_room.names()) do
+          names[name] = true
+        end
+        if not names[args.input] or not names[args.output] or args.input == args.output then
+          return nil, "the input and the output must be two chests on this room's cable"
+        end
+        -- The terminal's old chests (if it moved) go back to storage.
+        local roles = {}
+        local old = config.terminals[args.name]
+        if old then
+          roles[old.input], roles[old.output] = false, false
+        end
+        config.terminals[args.name] = { input = args.input, output = args.output }
+        for name, role in pairs(roles_of_terminals()) do
+          roles[name] = role
+        end
+        if not pcall(fsx.write_table, config_path, config) then
+          return nil, "could not save the terminal (is the disk full?)"
+        end
+        the_room.set_roles(roles)
+        publish()
+        return { room = hostname }
+      end),
+      terminals = rpc.handler(storage.OPS.terminals, function()
+        return config.terminals
       end),
       sort = rpc.handler(storage.OPS.sort, function(request)
         local user, err = require_user(request)

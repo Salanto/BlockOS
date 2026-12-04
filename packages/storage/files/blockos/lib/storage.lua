@@ -7,6 +7,9 @@
 --   fetch { item, count, to }     moves items into the inventory `to`; { moved }
 --   sort                          packs the room's storage; { moved }
 --   subscribe                     changes pushed for SUBSCRIBE_SECONDS; { lease }
+--   find_start / find_finish { id }   which inventory a player dropped an item into
+--   terminal_set { name, input, output }   a terminal's chests (input stored, output
+--                                 receives fetches); terminals: every terminal
 --   event changed { room, items = { [key] = count } }   new counts (0: gone)
 --
 -- Items are named by key: the item id, plus "#" and its NBT hash for variants
@@ -35,6 +38,14 @@ storage.OPS = {
   },
   sort = {},
   subscribe = {},
+  find_start = {},
+  find_finish = { id = { type = "string", max = 32 } },
+  terminal_set = {
+    name = { type = "string", max = 24 },
+    input = { type = "string", max = 64 },
+    output = { type = "string", max = 64 },
+  },
+  terminals = {},
 }
 
 storage.CHANGED_SCHEMA = {
