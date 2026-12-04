@@ -298,6 +298,123 @@ function t.fake_chest(slots)
   }
 end
 
+--- A world of fake inventories that move items like CC's do: pushItems merges into
+-- stacks of the same item (and NBT) up to the item's stack size, then fills empty
+-- slots, and only works between inventories of the same world.
+-- @tparam table chests [name] = { size = 27, slots = { [slot] = { name, count, nbt?,
+--   label?, max? } } }
+-- @treturn table A peripheral API (getNames, hasType, isPresent, wrap, getType).
+-- @treturn table The chests, to look into.
+function t.inventory_world(chests)
+  local api = {}
+  local calls = 0
+
+  local function same(a, b)
+    return a.name == b.name and a.nbt == b.nbt
+  end
+
+  local function wrap(name)
+    local chest = chests[name]
+    if not chest then
+      return nil
+    end
+    local inventory = {}
+    function inventory.size()
+      return chest.size or 27
+    end
+    function inventory.list()
+      calls = calls + 1
+      local listed = {}
+      for slot, stack in pairs(chest.slots) do
+        listed[slot] = { name = stack.name, count = stack.count, nbt = stack.nbt }
+      end
+      return listed
+    end
+    function inventory.getItemDetail(slot)
+      local stack = chest.slots[slot]
+      return stack and { name = stack.name, count = stack.count, nbt = stack.nbt,
+        displayName = stack.label or stack.name, maxCount = stack.max or 64 }
+    end
+    function inventory.pushItems(to_name, from_slot, limit, to_slot)
+      local target = chests[to_name]
+      if not target then
+        error("Target '" .. tostring(to_name) .. "' does not exist", 0)
+      end
+      local stack = chest.slots[from_slot]
+      if not stack then
+        return 0
+      end
+      local left = math.min(limit or stack.count, stack.count)
+      local moved = 0
+      local max = stack.max or 64
+      local function into(slot)
+        local there = target.slots[slot]
+        if left <= 0 or slot < 1 or slot > (target.size or 27) then
+          return
+        end
+        if there and not same(there, stack) then
+          return
+        end
+        local room = max - (there and there.count or 0)
+        local amount = math.min(room, left)
+        if amount > 0 then
+          if not there then
+            there = { name = stack.name, count = 0, nbt = stack.nbt, label = stack.label,
+              max = stack.max }
+            target.slots[slot] = there
+          end
+          there.count = there.count + amount
+          left, moved = left - amount, moved + amount
+        end
+      end
+      if to_slot then
+        into(to_slot)
+      else
+        for slot = 1, target.size or 27 do
+          if target.slots[slot] and same(target.slots[slot], stack) then
+            into(slot)
+          end
+        end
+        for slot = 1, target.size or 27 do
+          if not target.slots[slot] then
+            into(slot)
+          end
+        end
+      end
+      stack.count = stack.count - moved
+      if stack.count <= 0 then
+        chest.slots[from_slot] = nil
+      end
+      return moved
+    end
+    return inventory
+  end
+
+  function api.getNames()
+    local names = {}
+    for name in pairs(chests) do
+      names[#names + 1] = name
+    end
+    table.sort(names)
+    return names
+  end
+  function api.hasType(name, wanted)
+    return chests[name] ~= nil and wanted == "inventory"
+  end
+  function api.isPresent(name)
+    return chests[name] ~= nil
+  end
+  function api.getType(name)
+    return chests[name] and "minecraft:chest" or nil
+  end
+  api.wrap = wrap
+  --- How many list() calls were made (each is a game tick in-game).
+  function api.reads()
+    return calls
+  end
+  return api, chests
+end
+
 --- Register a test.
 -- Tests slower than this show their time, so slow runs can be traced.
 local SLOW_SECONDS = 1
