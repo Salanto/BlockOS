@@ -22,11 +22,6 @@ local LOST_LOOKUPS = 3
 -- Rounds between GPS fixes (the wall board groups nodes by height; ~5 min).
 local GPS_ROUNDS = 30
 
--- CraftNet's orders in lone mode (the controller keeps its own).
-local BOOK_FILE = "etc/blockos/craftnet-book"
--- CraftNet's shared recipe library and path orders.
-local LIBRARY_FILE = "etc/blockos/craftnet-library"
-
 local function file(name)
   return import("paths").top(import("logistics_client")[name])
 end
@@ -103,13 +98,14 @@ local function run(ctx)
     return nil, "could not save the node config (is the disk full?)"
   end
   local node = logistics_node.new({ config = config, save = save, sources = sources, log = log })
-  -- A crafting-only node sends results home through the controller.
+  -- An access point (and an input whose item a filtered chest elsewhere takes) sends
+  -- items on through the controller.
   node.hub_link = import("logistics_hub_link").new(node)
   node.deposit = function(items)
     return node.hub_link.call("deposit", { node = import("net").self_name(), items = items },
       { retries = 1, timeout = 30 })
   end
-  -- Programs and logistics-crafting find this node here (withdrawn when it stops).
+  -- Programs find this node here (withdrawn when it stops).
   ctx.provide("logistics.node", node)
   local services = import("services")
 
@@ -127,11 +123,7 @@ local function run(ctx)
       return -- a controller runs on this computer: it is the hub
     end
     local levels = fs.exists(levels_path) and fsx.read_table(levels_path) or {}
-    local book_path = import("paths").top(BOOK_FILE)
     hub = logistics_hub.new({
-      -- CraftNet orders work without a controller too (one node crafting for itself).
-      library = logistics.persisted(import("paths").top(LIBRARY_FILE)),
-      book = logistics.persisted(book_path),
       config = levels,
       save = function()
         if pcall(fsx.write_table, levels_path, levels) then
@@ -155,7 +147,6 @@ local function run(ctx)
 
   local function stop_hub()
     if hub then
-      hub.save_book(true)
       hub.stop()
       ctx.withdraw("logistics.hub", hub_entry)
       hub_entry = nil
@@ -195,7 +186,6 @@ local function run(ctx)
       controller_id = nil
       if local_controller then
         stop_hub()
-        -- logistics-crafting asks for missing ingredients by rpc to this computer.
         node.controller_id = os.getComputerID()
       else
         start_hub()
@@ -345,7 +335,6 @@ local function run(ctx)
       end
     elseif hub then
       hub.update(report.node, report, node.proxy())
-      hub.craftnet_tick()
     end
     local too_big = node.report_too_big()
     if too_big then

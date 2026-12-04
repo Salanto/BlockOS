@@ -1,4 +1,4 @@
---- Machine pictures for CraftNet: a small picture per kind of machine that moves while the
+--- Machine pictures: a small picture per kind of machine that moves while the
 -- machine works, for wall boards, the logistics screens and the desktop.
 --
 -- The pictures come in sets, one per mod, each a file lib/machine_icons/<set>.lua from its

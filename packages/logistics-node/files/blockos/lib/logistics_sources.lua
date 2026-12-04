@@ -126,7 +126,6 @@ function logistics_sources.read_all(sources, role_of, options)
       local inventory = { handle = handle, role = role, source = source }
       inventories[#inventories + 1] = inventory
       local is_transit = role == "input" or role == "output" or role == "port"
-        or role == "machine" or role == "recycle"
       if is_transit and type(source.fill) == "function" then
         reads[#reads + 1] = function()
           local ok, fill = pcall(source.fill, handle)

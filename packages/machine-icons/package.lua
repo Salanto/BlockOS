@@ -3,7 +3,7 @@ return {
   name = "machine-icons",
   version = "0.0.0-dev",
   kind = "library",
-  description = "Machine pictures for CraftNet: the library and the vanilla set",
+  description = "Machine pictures: the library and the vanilla set",
   optional = true,
   category = "Storage",
 }

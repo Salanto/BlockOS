@@ -254,7 +254,7 @@ function logistics_ports.new(config, save)
   -- @treturn[2] nil
   -- @treturn[2] string error message
   -- @tparam[opt] table opts { deposit = true }: the items already wait in the sender's
-  --   port (a crafting-only node sending results home) and are left in the receiver's port,
+  --   port (an access point's inputs, sent on) and are left in the receiver's port,
   --   where its next round sorts them into storage
   function ports.transfer(from_entry, to_entry, item, count, output, opts)
     local ok, result, err = pcall(ports.lock.shared, ports.cross, logistics_ports.PAIRING_WAIT,

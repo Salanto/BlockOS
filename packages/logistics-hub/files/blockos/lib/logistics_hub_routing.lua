@@ -186,21 +186,10 @@ function logistics_hub_routing.attach(hub, internal)
   -- @tparam[opt] function visible Which nodes the caller may use.
   -- @tparam[opt] table near { x, y, z }: deliver to the nearest depot (output chest
   --   with a position) instead
-  -- @tparam[opt] table extra { held = n }: may also take n items held for the caller (an
-  --   order delivering what was made for it)
-  -- @treturn[1] table { moved, output, output_label?, pos?, node, from?, capped? }
+  -- @treturn[1] table { moved, output, output_label?, pos?, node, from? }
   -- @treturn[2] nil
   -- @treturn[2] string error message
-  function hub.request(item, count, output, visible, near, extra)
-    -- Items reserved for crafting batches or held for orders are not for taking.
-    local allowed, taken = hub.free_for(item, visible, extra and extra.held)
-    local capped = nil
-    if count > allowed then
-      if allowed < 1 then
-        return nil, string.format("all %s are reserved or held for crafting (%d)", item, taken)
-      end
-      count, capped = allowed, taken
-    end
+  function hub.request(item, count, output, visible, near)
     local name, err
     if output then
       name = output.node
@@ -257,7 +246,6 @@ function logistics_hub_routing.attach(hub, internal)
       from = source,
       output_label = output and output.label,
       pos = output and output.pos,
-      reserved = capped, -- set when the request was cut down to what is free
     }
   end
 
@@ -278,7 +266,6 @@ function logistics_hub_routing.attach(hub, internal)
       forget = change.forget,
       filter = change.filter,
       clear_filter = change.clear_filter,
-      hold = change.hold,
     })
     if not result then
       return nil, err
@@ -330,10 +317,6 @@ function logistics_hub_routing.attach(hub, internal)
     return changed
   end
 
-  --- Bring an ingredient from other nodes into a machine of `node` (asked by its
-  -- crafter when its own storage lacks it). Needs ports.
-  -- @tparam[opt] function visible Which nodes may give (not other players' private
-  --   nodes).
   --- One inventory as the Storage list shows it, plus what it holds (node.inspect).
   -- @tparam table row A row of hub.list_storages.
   -- @treturn[1] table the row's fields plus items, kinds, total
@@ -359,18 +342,16 @@ function logistics_hub_routing.attach(hub, internal)
     return found
   end
 
-  -- A node that can take items into storage (not a crafting-only node).
+  -- A node that can take items into storage (not an access point: a terminal's chests).
   local function stores(name)
     local entry = hub.nodes[name]
-    -- Crafting-only nodes and access points (a terminal's chests) store nothing.
-    local kind = entry and entry.report.kind
-    return entry ~= nil and kind ~= "crafting" and kind ~= "access" and not is_stale(entry)
+    return entry ~= nil and entry.report.kind ~= "access" and not is_stale(entry)
   end
 
   -- Does one of a node's storage chests have a filter that takes the item?
   local function filters_for(name, item)
     for _, block in ipairs(hub.nodes[name].report.blocks or {}) do
-      if block.role == "storage" and not block.hold and not block.twin_of
+      if block.role == "storage" and not block.twin_of
         and type(block.filter) == "table" and #block.filter > 0
         and logistics.filter_accepts(block.filter, item) then
         return true
@@ -379,8 +360,8 @@ function logistics_hub_routing.attach(hub, internal)
     return false
   end
 
-  --- Where items sent home go (results of a crafting-only node, items a node's inputs
-  -- send to a filtered chest): a node with a filtered chest that takes the item first,
+  --- Where items sent home go (an access point's inputs, items a node's inputs send to a
+  -- filtered chest): a node with a filtered chest that takes the item first,
   -- else the storage node that already holds the most of it, else the first by name.
   -- @tparam string from The node they come from.
   -- @tparam string item
@@ -389,7 +370,7 @@ function logistics_hub_routing.attach(hub, internal)
   -- it? (A node of only filtered chests for other items cannot.)
   local function can_store(name, item)
     for _, block in ipairs(hub.nodes[name].report.blocks or {}) do
-      if block.role == "storage" and not block.hold and not block.twin_of then
+      if block.role == "storage" and not block.twin_of then
         local filter = block.filter
         if type(filter) ~= "table" or #filter == 0 or logistics.filter_accepts(filter, item) then
           return true
@@ -417,8 +398,8 @@ function logistics_hub_routing.attach(hub, internal)
 
   --- Tidy the network (logistics tidy): every node moves what its plain storage chests
   -- hold into its own filtered chests, and stock a node has no filtered chest for moves
-  -- to a node that has one (through the ports, left in its port to be sorted there). Items
-  -- kept for crafting orders in hold chests stay. The plan comes back at once; the moving
+  -- to a node that has one (through the ports, left in its port to be sorted there). The
+  -- plan comes back at once; the moving
   -- runs in the background (options.defer), so it never runs into a timeout.
   -- @tparam[opt] function visible Which nodes the caller may touch.
   -- @treturn table { nodes = { name... }, moves = { { item, label, from, to, count } } }
@@ -438,7 +419,6 @@ function logistics_hub_routing.attach(hub, internal)
     end
     local can_cross = options.transfer ~= nil
     for _, name in ipairs(can_cross and names or {}) do
-      local held = (hub.hold_targets or {})[name] or {}
       for item, found in pairs(stores(name) and hub.nodes[name].report.totals or {}) do
         if not filters_for(name, item) then
           local home = nil
@@ -447,7 +427,7 @@ function logistics_hub_routing.attach(hub, internal)
               home = home or other
             end
           end
-          local count = (found.count or 0) - (held[item] or 0)
+          local count = found.count or 0
           if home and count > 0 then
             plan.moves[#plan.moves + 1] = { item = item, label = found.label or item,
               from = name, to = home, count = count }
@@ -494,7 +474,7 @@ function logistics_hub_routing.attach(hub, internal)
     for _, other in ipairs(live_names()) do
       if other ~= name and stores(other) then
         for _, block in ipairs(hub.nodes[other].report.blocks or {}) do
-          if block.role == "storage" and not block.hold and type(block.filter) == "table" then
+          if block.role == "storage" and type(block.filter) == "table" then
             for _, entry in ipairs(block.filter) do
               if not seen[entry] then
                 seen[entry] = true
@@ -509,7 +489,8 @@ function logistics_hub_routing.attach(hub, internal)
     return list
   end
 
-  --- A crafting-only node sends what waits in its port home (results, leftovers, scrap).
+  --- A node sends what waits in its port to the nodes that store it (an access point's
+  -- inputs, items a filtered chest elsewhere takes).
   -- @tparam string node
   -- @tparam table items [item] = count
   -- @treturn[1] table { moved, homes = { [item] = node } }
@@ -543,33 +524,6 @@ function logistics_hub_routing.attach(hub, internal)
       return nil, last_error
     end
     return { moved = moved, homes = homes }
-  end
-
-  function hub.supply(node, item, count, target, visible, tag)
-    -- A batch may use free stock and what was reserved for it, nothing reserved for
-    -- another batch.
-    local allowed = hub.free_for(item, visible, hub.reserved_by(tag)[item])
-    if allowed < 1 then
-      return nil, "the " .. item .. " left are reserved for other crafting batches"
-    end
-    count = math.min(count, allowed)
-    local entry = hub.nodes[node]
-    if not entry then
-      return nil, "no node called " .. tostring(node)
-    end
-    if not options.transfer then
-      return nil, "items cannot cross between nodes here"
-    end
-    local source = richest(item, visible, node)
-    if not source then
-      return nil, "no other node (that may share) has " .. item
-    end
-    local result, err = options.transfer(hub.nodes[source], entry, item, count, target)
-    if result then
-      record_crossing(source, node, item, result.moved or 0)
-      took(source, item, result.moved or 0, result.seq)
-    end
-    return result, err
   end
 end
 

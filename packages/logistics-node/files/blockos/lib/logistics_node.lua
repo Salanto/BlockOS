@@ -15,8 +15,7 @@
 --                       role?, label?, pos?, clear_pos?, forget? }, find_start, find_finish,
 --                       export_levels; ports (M3): port_hold { seconds }, to_port { item,
 --                       count, port }, from_port { port, item, count, output? },
---                       push_marker { port }; crafting: craft { item, count } (when the
---                       logistics-crafting package runs on this node)
+--                       push_marker { port }
 -- In a domain only joined computers may call a node (computer token); without one it
 -- is open, like everything standalone.
 -- @module logistics_node
@@ -28,8 +27,6 @@ local logistics_sources = import("logistics_sources")
 
 local logistics_node = {}
 
---- Seconds between attempts to send what waits in a crafting-only node's port home.
-logistics_node.FLUSH_SECONDS = 30
 --- Most item kinds an inventory card lists (the biggest first).
 logistics_node.INSPECT_ITEMS = 32
 
@@ -215,11 +212,10 @@ function logistics_node.new(options)
     -- Finished reads: whoever needs counts taken after a moment waits for two more (one
     -- may have been under way already).
     node.reads = (node.reads or 0) + 1
-    -- Chest rules: which items a chest takes, and hold chests.
+    -- Chest rules: which items a chest takes.
     for _, inventory in ipairs(inventories) do
       local entry = config.storages[inventory.handle]
       inventory.filter = entry and entry.filter or nil
-      inventory.hold = entry and entry.hold or nil
     end
     local now = logistics_node.env.clock()
     if now >= node.sort_paused_until then
@@ -250,11 +246,6 @@ function logistics_node.new(options)
       end
     end
     log_failures(failures)
-    pcall(node.flush_port)
-    if node.has_hold() and now >= node.sort_paused_until then
-      node.lock.exclusive(logistics_sorting.keep_holds, inventories, node.hold_targets,
-        record_move, math.floor(logistics_sorting.MAX_MOVES / 2))
-    end
   end
 
   --- Every block found, with role, label and fill from the last read (no extra calls
@@ -273,7 +264,6 @@ function logistics_node.new(options)
         used = fill.used,
         pos = entry and entry.pos,
         filter = entry and entry.filter,
-        hold = entry and entry.hold,
         twin_of = inventory.twin_of, -- the other half of a double chest (counted there)
       }
     end
@@ -331,10 +321,7 @@ function logistics_node.new(options)
       moves = moves,
       sources = node.sources_read,
       poll_seconds = config.poll_seconds,
-      -- What this node can craft and is crafting (logistics-crafting sets node.crafter).
-      crafting = node.crafter and node.crafter.summary() or nil,
       kind = node.kind(),
-      hold = node.has_hold() or nil,
     }
     if is_full then
       node.report_bytes = #textutils.serialise(report, { compact = true })
@@ -350,21 +337,6 @@ function logistics_node.new(options)
       return node.report_bytes
     end
     return nil
-  end
-
-  -- Crafting (used on this computer by logistics-crafting; no network) ------
-
-  --- Move items from storage into a machine block (optionally into one slot).
-  function node.supply(item, count, machine, slot)
-    local result, err = logistics_sorting.supply(node.inventories, item, count, machine,
-      record_move, slot)
-    if result then
-      local found = node.totals[item]
-      if found then
-        found.count = math.max(0, found.count - result.moved)
-      end
-    end
-    return result, err
   end
 
   --- What is in a block right now: [item key] = count (read live, not from the round).
@@ -429,46 +401,11 @@ function logistics_node.new(options)
     return nil, "no block called " .. tostring(handle)
   end
 
-  --- Does this node have a recycle block?
-  function node.has_recycler()
-    for _, inventory in ipairs(node.inventories) do
-      if inventory.role == "recycle" then
-        return true
-      end
-    end
-    return false
-  end
-
-  --- Send items to the recycle block: from a block (a machine's scrap) or storage.
-  -- @treturn number Items moved.
-  function node.recycle(item, count, from)
-    local moved = logistics_sorting.to_recycle(node.inventories, item, count, from,
-      record_move) or 0
-    if not from then
-      local found = node.totals[item]
-      if found then
-        found.count = math.max(0, found.count - moved)
-      end
-    end
-    return moved
-  end
-
   --- Does this node have storage chests (a storage side)?
   -- @treturn boolean
   function node.has_storage()
     for _, inventory in ipairs(node.inventories or {}) do
       if inventory.role == "storage" then
-        return true
-      end
-    end
-    return false
-  end
-
-  --- Does this node have a hold chest?
-  -- @treturn boolean
-  function node.has_hold()
-    for _, inventory in ipairs(node.inventories or {}) do
-      if inventory.role == "storage" and inventory.hold then
         return true
       end
     end
@@ -497,94 +434,17 @@ function logistics_node.new(options)
     return true
   end
 
-  --- What to keep in the hold chests ([item] = count), sent by the controller.
-  node.hold_targets = {}
-  function node.hold_sync(items)
-    local clean = {}
-    for item, count in pairs(type(items) == "table" and items or {}) do
-      if type(item) == "string" and type(count) == "number" and count >= 1 then
-        clean[item] = math.floor(count)
-      end
-    end
-    node.hold_targets = clean
-    return true
-  end
-
-  --- What this node is: "storage", "combined" (storage and crafting) or "crafting"
-  -- (machines only). Its chest roles and logistics-crafter decide; nothing is configured.
+  --- What this node is: "storage" (it has storage chests) or "access" (no storage
+  -- chests, only inputs, outputs and a port: a terminal's chests far from storage).
+  -- Its chest roles decide; nothing is configured.
   -- @treturn string
-  -- "access": no storage chests and no crafter, only inputs, outputs and a port: a
-  -- terminal's chests far from storage (an access point).
   function node.kind()
-    local has_storage, has_crafter = node.has_storage(), node.crafter ~= nil
-    if has_crafter and not has_storage then
-      return "crafting"
-    end
-    if not has_storage then
-      return "access"
-    end
-    return has_crafter and "combined" or "storage"
-  end
-
-  -- A crafting-only node's results: from its port to a home storage node (the controller
-  -- carries them; node.deposit is set by the node service).
-  local function send_home(items)
-    if not node.deposit then
-      return nil, "no controller to send results home to"
-    end
-    return node.deposit(items)
-  end
-
-  --- Empty a block: into storage, or (a crafting-only node) through the port to a home
-  -- storage node. Returns how many left the block, also when the trip home must be
-  -- tried again (they wait in the port, see node.flush_port).
-  -- @tparam string handle
-  -- @tparam[opt] number slot Only this slot (a furnace's output), else every slot.
-  function node.retrieve(handle, slot)
-    if node.has_storage() then
-      return node.lock.exclusive(logistics_sorting.empty_block, node.inventories, handle,
-        record_move, slot)
-    end
-    local result, err = node.lock.exclusive(logistics_sorting.block_to_port, node.inventories,
-      handle, nil, record_move, slot)
-    if not result then
-      return nil, err
-    end
-    if result.moved > 0 then
-      send_home(result.items) -- outside the lock: the controller carries it, nothing here
-    end
-    return result.moved
-  end
-
-  --- A crafting-only node: whatever waits in its port (a trip home that failed, a supply
-  -- its machine did not take) goes home. Not while a crossing holds the port.
-  function node.flush_port()
-    local now = logistics_node.env.clock()
-    local is_due = not node.flushed_at or now - node.flushed_at >= logistics_node.FLUSH_SECONDS
-    if node.has_storage() or node.ports_held() or not is_due then
-      return
-    end
-    local items = logistics_sorting.port_contents(node.inventories)
-    if next(items) ~= nil then
-      node.flushed_at = now
-      send_home(items)
-    end
+    return node.has_storage() and "storage" or "access"
   end
 
   --- Stored count of an item (from the last round, lowered by what left since).
   function node.stored(item)
     return logistics.count_of(node.totals or {}, item)
-  end
-
-  --- The machine blocks of this node.
-  function node.machines()
-    local list = {}
-    for _, inventory in ipairs(node.inventories) do
-      if inventory.role == "machine" then
-        list[#list + 1] = inventory.handle
-      end
-    end
-    return list
   end
 
   -- Blocks found now, plus configured ones that are missing (to forget them).
@@ -638,12 +498,12 @@ function logistics_node.new(options)
         pos = false
       end
       local ok, set_error = logistics.set_storage(config, handle, change.role, change.label, pos)
-      if ok and (change.filter or change.clear_filter or change.hold ~= nil) then
+      if ok and (change.filter or change.clear_filter) then
         local filter = change.filter
         if change.clear_filter then
           filter = false
         end
-        ok, set_error = logistics.set_storage_rules(config, handle, filter, change.hold)
+        ok, set_error = logistics.set_storage_rules(config, handle, filter)
       end
       if not ok then
         return nil, set_error
@@ -652,7 +512,7 @@ function logistics_node.new(options)
       for _, inventory in ipairs(node.inventories) do
         if inventory.handle == handle then
           inventory.role = change.role or inventory.role
-          inventory.filter, inventory.hold = rules.filter, rules.hold
+          inventory.filter = rules.filter
         end
       end
     end
@@ -804,22 +664,6 @@ function logistics_node.new(options)
     return node.levels_exporter()
   end
 
-  --- Start crafting (the controller's CraftNet asks, tagging the job with its order).
-  function node.craft(item, count, tag)
-    if not node.crafter then
-      return nil, "this node does not craft (install logistics-crafting)"
-    end
-    return node.crafter.start(item, count, tag)
-  end
-
-  --- Stop a crafting job (a cancelled order).
-  function node.craft_cancel(item, tag)
-    if not node.crafter then
-      return nil, "this node does not craft"
-    end
-    return node.crafter.cancel(item, tag)
-  end
-
   --- Handlers for the controller (protocol "blockos.logistics.node"), built from
   -- logistics_client.NODE_OPS.
   -- @tparam[opt] function is_joined function() -> boolean (default: ask the domain)
@@ -829,12 +673,10 @@ function logistics_node.new(options)
     end)
   end
 
-  -- Moves take turns (sorting, requests, crossings, crafting supplies): each works on the
-  -- chests as they are, not half-way through another's moves. Reading stays outside.
+  -- Moves take turns (sorting, requests, crossings): each works on the chests as they
+  -- are, not half-way through another's moves. Reading stays outside.
   node.lock = import("lock").new()
-  -- (retrieve takes the lock itself: a crafting-only node sends results home outside it)
-  for _, name in ipairs({ "request", "to_port", "from_port", "push_marker", "supply",
-    "recycle" }) do
+  for _, name in ipairs({ "request", "to_port", "from_port", "push_marker" }) do
     local move = node[name]
     node[name] = function(...)
       return node.lock.exclusive(move, ...)

@@ -110,7 +110,7 @@ Protocol and library packages come along by themselves as dependencies. A storag
 | Family | On the computer that serves it | On players' computers |
 |---|---|---|
 | Domain | `domain-controller` (alone, with `mail-server` allowed next to it) | `domain` (every joined computer), `domain-tools` for admins (`dsa`, `rsh`, `profile`) |
-| Logistics | `logistics-node` (next to chests), `logistics-controller`, `logistics-crafter` | `logistics` (or `logistics-tools` / `logistics-display` alone) |
+| Logistics | `logistics-node` (next to chests), `logistics-controller` | `logistics` (or `logistics-tools` / `logistics-display` alone) |
 | Mail | `mail-server` (needs disk drives) | `mail-client` (notices, sound), `mail-tools` (the mail app) |
 | Messages | | `msg` (receives), `msg-tools` (the msg command) |
 | Turtles | `turtle-remote` on the turtle | `turtle-tools` (the remote command) |
@@ -214,8 +214,8 @@ What reaches the hub by itself:
   channels hear that too (unless `--no-resolved`).
 - **Computers that stop reporting** (info level: often just an unloaded chunk, so only channels
   with `--level=info` hear of it).
-- **Logistics**: items going low and recovering, storage nodes that stop reporting, failed
-  crafting jobs (source `logistics`).
+- **Logistics**: items going low and recovering, storage nodes that stop reporting (source
+  `logistics`).
 
 Computer problems have source `system`, so `--source=system` or `--source=logistics` splits
 them between channels. Your own scripts raise alerts with
@@ -270,7 +270,6 @@ lamps, a sound and a board. The packages:
   network); its other modem talks to the controller.
 - **logistics-controller**, on a computer of its own: merges every node into one catalog,
   routes requests to the node that can deliver, and runs the levels (limits and alarms).
-- **logistics-crafter**, on a node next to its machines: crafts by following recipes.
 - **logistics** for players' computers: a bundle of `logistics-tools` (the `logistics`
   command) and `logistics-display` (boards, lamps, sound, notices). Either works alone.
 
@@ -310,31 +309,27 @@ real levels, so a missed alert (an unloaded chunk) never leaves the farm running
 **Item variants.** Items with NBT (enchanted books, potions, damaged tools, filled fluid
 cells) are told apart: the Catalog lists each variant ("Enchanted Book (Mending)") when
 there is more than one, under the plain item that counts them all. Watching or
-requesting the plain item means any variant; a variant's row means exactly that one. A
-taught recipe remembers the exact variant it saw go into the machine.
+requesting the plain item means any variant; a variant's row means exactly that one.
 
-**Machine pictures.** Machines get a small picture that moves while they work, for boards and
-the logistics screens (CraftNet). The pictures come one package per mod, so a computer only
-installs the mods it shows: `machine-icons` (the library, vanilla machines and a gear for
-anything unknown) plus `machine-icons-create`, `-thermal`, `-ie`, `-enderio`, `-ae2`,
-`-foregoing`, `-botania`, `-mystical`, `-exnihilo`, `-draconic`, `-ars`, `-hostilenet`,
-`-cyclic` or `-silentgear`. A machine's picture is found by its cell kind or by the block
-it is (`thermal:machine_pulverizer`). The drawings are made by `tools/machine_icons.py`.
+**Machine pictures.** Machines get a small picture that moves while they work (kept for the
+crafting redesign: crafting itself is gone for now). The pictures come one package per mod,
+so a computer only installs the mods it shows: `machine-icons` (the library, vanilla
+machines and a gear for anything unknown) plus `machine-icons-create`, `-thermal`, `-ie`,
+`-enderio`, `-ae2`, `-foregoing`, `-botania`, `-mystical`, `-exnihilo`, `-draconic`, `-ars`,
+`-hostilenet`, `-cyclic` or `-silentgear`. A machine's picture is found by the block it is
+(`thermal:machine_pulverizer`). The drawings are made by `tools/machine_icons.py`.
 
 **Chest roles.** Every chest has a role, set in the **Storage** tab (or
-`logistics storage role <chest> <role>`):
+`logistics chest <chest> role <role>`):
 
 - **storage** (the default for chests, barrels, drawers, vaults and crates): counted, and where
   items are sorted into and taken from.
 - **input**: a dump chest, emptied into storage automatically (next to the same item first).
 - **output**: where requested items arrive: `g` in the Catalog tab, or
-  `logistics request iron 64 [output]` from any computer.
+  `logistics get iron 64 [output]` from any computer.
 - **ignore** (the default for everything else: furnaces, machines, trash cans): never counted
   or touched, so sorting never fills a machine by accident.
 - **port**: how items cross between nodes (see below).
-- **machine**: a crafting machine's block (see Crafting); never counted or sorted into.
-- **recycle**: the input of a recycling setup (Create crushing wheels, a mill...): scrap from
-  failed crafts goes here instead of into storage.
 
 Give chests labels with `l`. To find out which chest is which, press `f` and drop any item into
 it (sorting pauses meanwhile). A chest whose modem was re-placed gets a new name; its old entry
@@ -352,8 +347,8 @@ puts them into the output. Anything left in a port goes back into storage on the
 round.
 
 **Depots.** Give an output chest a position and it becomes a depot: `p` in the Storage tab,
-or `logistics storage pos <chest> here` from a pocket computer standing next to it (GPS), or
-`x y z`. `logistics request coal 16 here` then delivers to the nearest depot that has enough,
+or `logistics chest <chest> pos here` from a pocket computer standing next to it (GPS), or
+`x y z`. `logistics get coal 16 here` then delivers to the nearest depot that has enough,
 and `logistics depots` lists them by distance. Programs do the same with `logistics_api`,
 e.g. a mining turtle that refuels on its way:
 
@@ -362,101 +357,6 @@ local logistics_api = import("logistics_api")
 local result, err = logistics_api.request("minecraft:coal", 16, { here = true })
 -- result.pos is where the depot is, result.moved how many are waiting there
 ```
-
-**Crafting.** `pkg install logistics-crafter` on a node next to its machines (a Create mixer's
-basin, a press's depot, a deployer's chest...), and give those blocks the **machine** role.
-Then teach a recipe by doing it once: `logistics craft teach create:brass_ingot`, put the
-ingredients into the machines yourself, and press Enter once the result is there. The node
-saves what went where and how long it took (adjust with `logistics craft show/step/set`, or
-write a recipe by hand with `logistics craft new`). For Create's sequenced assembly, list the
-scrap item (`logistics craft set <item> scrap create:...`): a run that ends in scrap empties
-the machines and starts over, up to the recipe's retries. The scrap goes to a **recycle**
-chest when the node has one (scrap already in storage follows within half a minute); point the
-recycler's output at an input chest and what it recovers is sorted back into storage, ready
-for the next run.
-
-Jobs run side by side as long as they use different machines; two recipes for the same
-basin take turns. Built three mixers? Make them a group, `logistics craft group mixers basin_1
-basin_2 basin_3`, and point the recipe at it (`logistics craft set create:brass_ingot machine
-basin_1 @mixers`): every run takes a free mixer, so three batches go at once. A station of
-several blocks (a depot and its output chest) is written `depot_1,out_1`, and the recipe uses
-`@presses:1` and `@presses:2`. A supply step can name a slot, e.g. a furnace's fuel slot.
-
-Watched items keep themselves stocked: when one drops below its limit and a node has a recipe,
-that node crafts it up to the refill target. Ingredients come from the node's own storage
-first; missing ones are brought from other nodes through the ports, straight into the machine.
-The crafter talks to its node on the same computer, so watching the machines adds no network
-traffic. `logistics craft` (or the Crafting tab) shows what can be crafted and the jobs;
-`logistics craft brass 16` orders some by hand.
-
-**Orders (CraftNet).** Every craft is an order, kept on the controller in
-`/etc/blockos/craftnet-book`, so a restart loses none. `logistics order brass 16 depot`
-orders 16 brass and delivers them to the chest `depot` once made; `logistics orders` lists
-orders and refills with how far they are and why one waits ("waiting for ingredients", "no
-node has a recipe"). Refills of watched items are one entry per item that follows the real
-level, so taking items by hand never makes them stack up. A job that fails three times in a
-row is **held** (one alert, nothing more is tried) until `logistics order resume <id>`;
-`logistics order cancel <id>` stops an order and empties its machines into storage. Programs
-place orders like players do (the `order` operation).
-
-Crafting nodes ask for work themselves: whenever machines are free, a node asks the
-controller and gets batches of the most urgent orders it can start (player orders before
-refills), at most 16 runs each, so one big order spreads over every free machine on every
-node. Each batch reserves its ingredients, and requests can't take reserved items. A node
-that goes quiet gives its batches back after two minutes. `logistics capabilities` shows the
-crafting machines per node (each machine group and machine block, how many are busy) and
-the totals for the network.
-
-**Chains.** Order pistons when there are no planks, and the planks get made first: every
-couple of seconds the controller checks each order's ingredients against stock, and orders
-whatever is short from the nodes that can make it (only what stock, earlier batches and
-items held for it don't cover). What a step makes is held for the step that needs it, so a
-refill or another order can't take it in between. `logistics order` first shows what an
-order would make, use and lack, then asks (`--yes` skips that); `logistics order show <id>`
-shows the whole chain, why each part waits ("needs 4 cobblestone (nothing makes it)") and
-the order's log. A recipe that needs its own result, or a chain deeper than 8 steps, is
-refused instead of looping.
-
-**Workbench (crafting-table recipes).** A crafty turtle crafts grid recipes for its node:
-`pkg install logistics-agent` on the turtle, put a chest above it (inbox) and one below
-(outbox), wire both to the node's storage cable and give them the **machine** role. Lay one
-set of a recipe out on the turtle's 3x3 grid (slots 1-3, 5-7, 9-11) and run `bench teach`:
-it crafts once and keeps the pattern. Then teach the node the recipe by example as usual
-(`logistics craft teach minecraft:piston`, putting the ingredients into the inbox). From then
-on the turtle crafts whenever the inbox holds a full set, and CraftNet uses it like any
-other machine. `bench list` shows its patterns.
-
-**Cells: any machine, any build.** A cell is whatever sits between two chests on a crafting
-node: a row of furnaces behind a funnel, Create mixers fed by belts, your own sand-and-dye
-line. BlockOS fills the inbox and empties the outbox; the mod's own transport does the rest,
-so the machines need no modems. Give both chests the **machine** role, then:
-
-- `logistics cell add smelt-1 @smelt in=chest_3 out=chest_4` (add `kit` when a run needs
-  several different inputs at once, like a mixer: those runs are fed as whole sets, one
-  recipe at a time; `max=8` caps how many runs it takes at once).
-- `logistics cell teach smelt-1`: put one set into the inbox and press Enter; it watches
-  what comes out and saves the recipe. Teach `red_dye` into `red_concrete` once and it
-  offers the same recipe for the other 15 colours.
-- `logistics cell producer cobble-gen out=chest_9 switch=back` and `logistics cell makes
-  cobble-gen minecraft:cobblestone`: a build that makes things from nothing, switched on by
-  redstone (a side, or `redstone_relay_0:top`) only while something is wanted.
-- `logistics cell list` shows each cell and how busy it is; `logistics cell scan` lists
-  machine blocks no cell uses yet, with their block type.
-
-A cell learns how many runs it takes at once: it starts at one and grows while it keeps up,
-so a furnace added behind the funnel adds speed without typing anything. What comes out is
-credited to the oldest run waiting for it; byproducts just go to storage. A cell that gives
-nothing for twice its usual time is stuck; after three times its runs fail (an alert) and
-the inbox is emptied into storage.
-
-**Setting up machines: `logistics machines scan`.** Place the machines, connect them to the
-node's storage cable and run `logistics machines scan` on the crafting node. It finds every
-machine block (inventories that are not containers, which the node otherwise leaves alone),
-groups the same ones (five furnaces become `@furnaces` with five stations) and, for what you
-tick, gives them the machine role. Run it again after placing more: new machines join their
-group. Blocks you set to `ignore` yourself stay ignored. It cannot see recipes (teach one, or
-use the library) or cells. For furnaces, blast furnaces and smokers it knows the slots, so a
-taught recipe puts fuel in the fuel slot and the rest in the input slot.
 
 **Terminals nobody logs into (domain autologin).** A domain admin can let a computer log one
 domain user in by itself at boot: `domain computer autologin <computer> <user>` (or `a` in
@@ -478,53 +378,25 @@ chests it is an access point: whatever goes into its input is sent through its p
 network (filtered chests first), and items requested to its output cross to it through the
 ports. Add `logistics-tools` to use it as a terminal too.
 
-**Storage, crafting, or both.** A node is whatever its chests make it: storage chests make
-a storage node, machines with `logistics-crafter` a crafting node, both a combined node (most
-machine rooms: machines are fed from the node's own stock with one direct push).
-`logistics machines` shows each node's kind. A crafting-only node (machines and a port,
-no storage) gets every ingredient through its port and sends results, leftovers and scrap to
-the storage node that already holds the most of them; whatever waits in its port is sent
-again every 30 seconds. Items in machines never count as stock. Crafting makes at most 32
-item moves per round, so a busy machine room never slows a node's sorting; when crafting
-uses most of a node's rounds, `logistics machines` suggests moving those machines to a
-crafting-only node.
-
-**The recipe library.** A recipe taught in a cell can be shared: `logistics library add
-minecraft:iron_ingot from smelt-1` (on that node) puts it in the controller's library under
-the cell's kind, and from then on every node with a `@smelt` cell can make iron ingots, no
-teaching needed. A second smelting cell anywhere doubles smelting without new recipes.
-`logistics library` lists the library; `logistics library prefer minecraft:iron_ingot
-@crush @smelt` says which kind to use first when several nodes can make an item.
-`logistics capabilities` also says how many items the network can make, which kinds exist on
-only one node (losing it stops that work), which library recipes have no machine yet, and
-which cells no recipe uses.
-
-**The short commands.** `logistics get <item> [count] [output | here]` is the one way to
-get items: what is in stock is delivered now, and what is missing is made after it shows
-what that takes and you say yes (`--yes` or `-y` skips the question). `logistics chests`
-lists every chest and `logistics chest <chest>` shows one (add `role`, `label`, `pos`,
-`filter` or `hold` to change it). `logistics machines` shows every node's machines and, on a
-crafting node, its groups; `machines scan` sets new ones up. `logistics recipes` and
-`logistics recipe <item> [teach | new | edit | remove]` handle this node's recipes; `edit`
-changes one line at a time. Settings live under `logistics set sound | backup | name |
-react`. The old words (`request`, `storage`, `capabilities`, `craft teach`, `rename`, ...)
-still work for one release and print their new spelling. Everywhere, `remove` drops
+**The short commands.** `logistics get <item> [count] [output | here]` delivers items from
+stock. `logistics chests` lists every chest and `logistics chest <chest>` shows one (add
+`role`, `label`, `pos` or `filter` to change it). Settings live under `logistics set sound |
+name | react`. The old words (`storage`, `rename`, ...) still work for one release and
+print their new spelling. Everywhere, `remove` drops
 something (`del` and `forget` still work).
 
 **Searching.** In the full-screen `logistics` tool, `/` opens a search bar on the Catalog,
-Overview, Storage, Nodes and Crafting tabs: type part of a name or item id and the list
+Overview, Storage, Nodes and Moves tabs: type part of a name or item id and the list
 filters as you type (every word must match), Enter keeps the filter so the tab's keys work
-on what is left, Backspace clears it. The same `/` search works in `dsa` (users, groups, computers, roles, DNS), the `pkgserver` manager and the apps launcher. In the Catalog, `g` works like `logistics get`: what
-is in stock comes now, the rest is made after a yes.
+on what is left, Backspace clears it. The same `/` search works in `dsa` (users, groups, computers, roles, DNS), the `pkgserver` manager and the apps launcher. In the Catalog, `g` works like `logistics get`.
 
-**Taking a node off the network.** On the node: `pkg remove logistics-node` (and
-`logistics-crafter` if it crafts), or `logistics node alone` to keep it running on its own.
+**Taking a node off the network.** On the node: `pkg remove logistics-node`, or `logistics node alone` to keep it running on its own.
 Then on any computer: `logistics node forget <node>`. Forgetting a node whose computer
 still runs logistics-node does nothing lasting: its next report brings it back.
 
 **What moved where.** `logistics moves [text]` lists recent moves, newest first: when, how
-many of what, on which node from which chest to which, and why (sorted from an input, out of
-a hold chest, into its filtered chest, delivered, crossed from another node...). The
+many of what, on which node from which chest to which, and why (sorted from an input, into
+its filtered chest, delivered, crossed from another node...). The
 full-screen tool has the same list as its Moves tab; `/ pink` finds every move of pink dye.
 The controller keeps the last 200 moves since it started.
 
@@ -532,7 +404,7 @@ The controller keeps the last 200 moves since it started.
 Enter on any row of the Storage tab and its card opens: what it holds (the biggest first),
 its role, rules and fill. From there: label it after what is inside (it suggests the main
 item, or "create items" when everything is from one mod), set its role, tick its filter
-from the items inside (or a whole mod), or make it a hold chest. `logistics chest <chest>`
+from the items inside (or a whole mod). `logistics chest <chest>`
 prints the same contents.
 
 **Wired and wireless together (`relay`).** Rednet messages stay on the modem network they
@@ -571,13 +443,9 @@ by moving one item and putting it back, and from then on counts, sorts into and 
 the first half only; the Storage tab shows the other as "half of ...". One modem per
 double chest is still enough.
 
-**Chest filters and hold chests.** `logistics chest <chest> filter <item...>` limits a
-storage chest to some items (`mod:*` takes a whole mod): sorting puts those items there
-first and nothing else goes in; `chest <chest> filter clear` lifts it. `logistics chest
-<chest> hold on` makes a hold chest: sorting never fills it, the controller keeps there what
-CraftNet holds for orders (made items waiting for the order or the parent recipe that needs
-them), and BlockOS takes from it last. Put hold chests outside AE2, so ME crafting and
-terminals cannot use held items.
+**Chest filters.** `logistics chest <chest> filter <item...>` limits a storage chest to
+some items (`mod:*` takes a whole mod): sorting puts those items there first and nothing else
+goes in; `chest <chest> filter clear` lifts it.
 
 Filtered chests win across the whole network: an item dropped into any node's input goes
 to a node with a filtered chest for it (through the ports, so they must be paired), unless
@@ -585,51 +453,26 @@ the node it came in on has one itself. Without a filtered chest anywhere it stay
 own node, as before. For what is already stored, `logistics tidy` moves it: every node
 puts what its plain chests hold into its filtered chests, and stock a node has no filtered
 chest for goes to the node that has one (through the ports). It prints what it will move
-and works in the background; items held for crafting orders stay where they are.
+and works in the background.
 
 **The ME system (`logistics-me`).** Install `logistics-me` on a node whose storage
 network has an Advanced Peripherals ME Bridge: the whole ME system becomes one storage block
-(its items count, requests take from it, inputs are sorted into it), and it crafts for
-CraftNet as the unit `@me`: whatever AE2 can craft is offered, one batch is one crafting job
-on a free crafting CPU, and it is done when AE2 stops crafting and the items came in. AE2
-uses its own stock for ingredients, so CraftNet reserves nothing for it; keep held items in
-hold chests outside the ME system. AE2 cannot be told to cancel a job: a cancelled batch is
-only no longer followed.
+(its items count, requests take from it, inputs are sorted into it).
 
 **The master board.** `logistics board <monitor> master` shows the whole network on one
-screen: every node with its kind and crafting load, the watched levels (low ones first),
-CraftNet's open orders with every unit kind's busy/slots (`@me` included) and the latest
+screen: every node with its kind, the watched levels (low ones first) and the latest
 alerts. Side by side on a wide monitor, stacked on a narrow one.
 
 **Words.** A *node* is a computer with its own storage cable. A *chest role* says what a
-block is for (storage, input, output, port, machine, recycle, ignore); a *machine block* is
-one with the machine role. A *unit* takes runs: a station, a cell, a producer (a workbench
-turtle and the ME system are cells too). A *station group* is interchangeable stations on
-one node (`@mixers`, also written `@craft-a/mixers`); a *kind* is units that run the same
-recipes across the network (`@smelt`); a *pool* is a kind's figures (slots, busy, free),
-never configured. An *order* makes *demands*; a node works on a demand in *batches*. A
-*hold* keeps made items for the demand that needs them; a *reservation* keeps a batch's
-ingredients for it.
+block is for (storage, input, output, port, ignore). A *storage node* has storage chests; an
+*access point* has none (only inputs, outputs and a port).
 
 **What is kept where** (all in `/etc/blockos`):
 
 | Computer | Files |
 |---|---|
-| controller | `logistics-controller` (levels, ports), `logistics-nodes` (node snapshot), `craftnet-book` (orders), `craftnet-library` (shared recipes); copies on `BAK-` floppies with `logistics backup on` |
+| controller | `logistics-controller` (levels, ports), `logistics-nodes` (node snapshot) |
 | every node | `logistics-node` (chest roles and labels), `logistics-levels` (only alone) |
-| crafting side | `logistics-recipes`, `logistics-machine-groups`, `logistics-cells` |
-| workbench turtle | `bench-recipes` |
-
-**The CraftNet board.** `logistics board <monitor> craftnet` shows the open orders (how far,
-and why one waits) and every crafting machine of every node as a picture that moves while it
-works, with how many of its slots are busy; an offline node's machines turn grey. Install
-`machine-icons` (and `machine-icons-<mod>` for your mods) on that computer for the
-pictures; without them the board shows the same as text.
-
-**Backups.** `logistics backup on` on the controller copies the crafting orders, the recipe
-library and the controller's config onto floppies every five minutes: put a blank floppy in
-a disk drive there and it is claimed as `BAK-1` (only blank ones are ever touched). A
-controller that starts without its books, say on a new computer, takes the newest copy.
 
 `logistics map` (or `m` in the Storage tab) shows a node as a map: inputs and outputs on the
 left, storage on the right with fill bars, and items flying along the lines as they are sorted
@@ -686,12 +529,13 @@ packages of their own are only installed when you ask for them:
 
 - Computers you manage the domain from: `pkg install domain-tools` (`dsa`, `rsh`, `profile`,
   `domain setup`).
+- Package servers: `pkg install pkg-server-tools` for the `pkgserver` command (the server keeps
+  serving without it).
 - Mail now has its own server: `pkg install mail-server` on a computer with disk drives (the
   domain controller's computer is fine). Players: `pkg install mail-client mail-tools`. Old
   mailboxes on the controller are not carried over.
 - Instant messages: `pkg install msg` to receive them, `msg-tools` for the `msg` command.
-- Turtle drivers: `turtle-tools` replaces `turtle-driver`; `logistics-crafter` replaces
-  `logistics-crafting` (both by themselves on update).
+- Turtle drivers: `turtle-tools` replaces `turtle-driver` (by itself on update).
 
 A computer role in `dsa` that lists the new packages installs them everywhere at once.
 

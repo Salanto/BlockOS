@@ -1,4 +1,4 @@
-"""Draws the CraftNet machine pictures and writes them as Lua, one file per mod.
+"""Draws the machine pictures and writes them as Lua, one file per mod.
 
 Run from the repository root:  python tools/machine_icons.py [preview.json]
 

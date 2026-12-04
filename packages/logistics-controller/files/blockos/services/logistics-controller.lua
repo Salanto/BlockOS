@@ -17,10 +17,6 @@
 
 -- The nodes as they last reported (hub.snapshot_nodes).
 local NODES_FILE = "etc/blockos/logistics-nodes"
--- CraftNet's orders and demands (craftnet_book), so a restart loses no order.
-local BOOK_FILE = "etc/blockos/craftnet-book"
--- CraftNet's shared recipe library and path orders.
-local LIBRARY_FILE = "etc/blockos/craftnet-library"
 -- Seconds between saves of the node snapshots (reports arrive every few seconds).
 local SNAPSHOT_SECONDS = 60
 -- Reports waiting to be handled; past this the oldest go (each one is full state).
@@ -70,20 +66,6 @@ local function run(ctx)
   local log = ctx.log
 
   local path = config_path()
-  -- A controller that starts without its books takes the newest BAK- copy (if any).
-  local craftnet_backup = import("craftnet_backup")
-  local backup_files = {
-    ["craftnet-book"] = import("paths").top(BOOK_FILE),
-    ["craftnet-library"] = import("paths").top(LIBRARY_FILE),
-    ["logistics-controller"] = path,
-    ["logistics-nodes"] = import("paths").top(NODES_FILE),
-  }
-  if ctx.config.get("blockos.logistics.backup", false) then
-    local restored = craftnet_backup.restore(backup_files)
-    if #restored > 0 then
-      log.warn("restored from a BAK- floppy: %s", table.concat(restored, ", "))
-    end
-  end
   local config_file = logistics.persisted(path, {})
   local config = logistics.normalise(config_file.state)
   local function save()
@@ -97,7 +79,7 @@ local function run(ctx)
   end
 
   local hostname = import("net").self_name()
-  -- Slow work (pairing a port, asking a node to craft) runs in its own loop, not in
+  -- Slow work (pairing a port, crossings, raising alerts) runs in its own loop, not in
   -- the one receiving reports: waiting for an rpc answer there swallows other nodes'
   -- reports.
   local WORK_EVENT = "logistics_controller_work"
@@ -121,10 +103,7 @@ local function run(ctx)
   end
 
   local ports = logistics_ports.new(config, save)
-  local book_path = import("paths").top(BOOK_FILE)
   local hub = logistics_hub.new({
-    library = logistics.persisted(import("paths").top(LIBRARY_FILE)),
-    book = logistics.persisted(book_path),
     config = config,
     save = save,
     defer = defer,
@@ -142,7 +121,6 @@ local function run(ctx)
     return remote_proxy(rpc, id, logistics_client.NODE_PROTOCOL)
   end)
   local snapshot_due, snapshot_at = false, os.clock()
-  local backup_at = -math.huge -- the first copy right away
   local function save_snapshot()
     if nodes_file.save(hub.snapshot_nodes()) then
       snapshot_due, snapshot_at = false, os.clock()
@@ -249,8 +227,7 @@ local function run(ctx)
 
   local ok, err = pcall(parallel.waitForAny,
     function() rpc.serve(logistics_client.PROTOCOL, handlers) end,
-    -- Several runners, so a slow crossing does not hold up deliveries and crafting
-    -- pushes behind it (each job waits on its own rpc calls).
+    -- Several runners, so a slow crossing does not hold up the work behind it (each job waits on its own rpc calls).
     work_loop,
     work_loop,
     work_loop,
@@ -260,17 +237,8 @@ local function run(ctx)
         sleep(logistics_hub.LEVELS_SECONDS)
         hub.check_levels_if_due()
         hub.check_nodes()
-        hub.craftnet_tick()
         if snapshot_due and os.clock() - snapshot_at >= SNAPSHOT_SECONDS then
           save_snapshot()
-        end
-        if ctx.config.get("blockos.logistics.backup", false)
-          and os.clock() - backup_at >= craftnet_backup.SECONDS then
-          backup_at = os.clock()
-          hub.save_book(true)
-          if craftnet_backup.save(backup_files) == 0 then
-            log.warn("no BAK- floppy to copy the crafting books to (put in a blank one)")
-          end
         end
       end
     end,
@@ -301,7 +269,6 @@ local function run(ctx)
   if snapshot_due then
     save_snapshot() -- the service is stopping on purpose: keep the latest
   end
-  hub.save_book(true)
   hub.stop()
   if not ok then
     error(err, 0)

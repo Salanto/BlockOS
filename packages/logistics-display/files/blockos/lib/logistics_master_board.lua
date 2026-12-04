@@ -1,11 +1,8 @@
 --- The master board: the whole logistics network on one monitor (`logistics board
--- <monitor> master`). Four panels, side by side on a wide monitor and stacked on a narrow
--- one:
---   Nodes     every node: what it is (storage, combined, crafting), online, its item
---             types and how much of its rounds crafting uses
+-- <monitor> master`). Three panels: nodes and levels side by side on a wide monitor with
+-- the alerts below, all stacked on a narrow one:
+--   Nodes     every node: what it is (storage, access), online, its item types
 --   Levels    watched items, low ones first ("!" marks them, not only the colour)
---   CraftNet  open orders, then every unit kind with busy/slots across the network
---             (cells, station groups, the ME system's "@me")
 --   Alerts    the hub's latest level alerts
 -- Text only, so it works on every monitor, and it reads the same ops as the tools.
 -- @module logistics_master_board
@@ -17,15 +14,13 @@ local logistics_master_board = {}
 --- Below this many columns the panels are stacked.
 logistics_master_board.WIDE = 50
 
-local ORDER_ROLES = { held = "error", blocked = "warn" }
-
 --- A board on a monitor.
 -- @tparam table monitor A wrapped monitor (or any terminal).
 -- @treturn table board { set_data(data), frame(), close() }
 function logistics_master_board.new(monitor)
   local board = { data = {} }
 
-  --- New data from the hub: { status, nodes, capabilities, orders, alerts } (the ops of
+  --- New data from the hub: { status, nodes, alerts } (the ops of
   -- the same names).
   function board.set_data(data)
     board.data = data
@@ -41,10 +36,6 @@ function logistics_master_board.new(monitor)
   local function panel_nodes(box)
     line(box.x, box.y, box.width, "Nodes", "title")
     local nodes = board.data.nodes or {}
-    local loads = {}
-    for _, row in ipairs((board.data.capabilities or {}).nodes or {}) do
-      loads[row.name] = row.load
-    end
     for index = 1, box.height - 1 do
       local node = nodes[index]
       if not node then
@@ -53,11 +44,8 @@ function logistics_master_board.new(monitor)
         end
         break
       end
-      local load = node.load or loads[node.name]
-      -- The load right after the kind, so a narrow panel still shows it.
-      local text = string.format("%s %s %s%s, %d types", node.is_stale and "x" or "*",
-        node.name, node.kind or "storage",
-        load and string.format(" %d%%", math.floor(load * 100 + 0.5)) or "", node.items or 0)
+      local text = string.format("%s %s %s, %d types", node.is_stale and "x" or "*",
+        node.name, node.kind or "storage", node.items or 0)
       line(box.x, box.y + index, box.width, text, node.is_stale and "warn" or "text")
     end
   end
@@ -76,36 +64,6 @@ function logistics_master_board.new(monitor)
       local text = string.format("%s %s %d/%d", row.is_low and "!" or " ",
         row.label or row.item or "?", row.count or 0, row.limit or 0)
       line(box.x, box.y + index, box.width, text, row.is_low and "error" or "text")
-    end
-  end
-
-  local function panel_craftnet(box)
-    local caps = board.data.capabilities or {}
-    line(box.x, box.y, box.width, string.format("CraftNet  %d can be made",
-      caps.craftable or 0), "title")
-    local rows = {}
-    for _, order in ipairs(board.data.orders or {}) do
-      if order.state ~= "done" and order.state ~= "cancelled" then
-        rows[#rows + 1] = { text = string.format("#%d %s %d/%d %s", order.id,
-          order.label or order.item, order.made or 0, order.count or 0,
-          order.reason or order.state), role = ORDER_ROLES[order.state] or "text" }
-      end
-    end
-    if #rows == 0 then
-      rows[1] = { text = "No open orders.", role = "dim" }
-    end
-    local units = {}
-    for unit in pairs(caps.totals or {}) do
-      units[#units + 1] = unit
-    end
-    table.sort(units)
-    for _, unit in ipairs(units) do
-      local figures = caps.totals[unit]
-      rows[#rows + 1] = { text = string.format("%s %d/%d busy", unit, figures.busy or 0,
-        figures.slots or 0), role = (figures.busy or 0) > 0 and "ok" or "dim" }
-    end
-    for index = 1, math.min(#rows, box.height - 1) do
-      line(box.x, box.y + index, box.width, rows[index].text, rows[index].role)
     end
   end
 
@@ -128,7 +86,7 @@ function logistics_master_board.new(monitor)
     end
   end
 
-  -- The four boxes for this monitor size.
+  -- The three boxes for this monitor size.
   local function layout(width, height)
     local top = 2
     local rows = height - top + 1
@@ -138,15 +96,14 @@ function logistics_master_board.new(monitor)
       return {
         { x = 1, y = top, width = half_w - 1, height = half_h },
         { x = half_w + 1, y = top, width = width - half_w, height = half_h },
-        { x = 1, y = top + half_h, width = half_w - 1, height = rows - half_h },
-        { x = half_w + 1, y = top + half_h, width = width - half_w, height = rows - half_h },
+        { x = 1, y = top + half_h, width = width, height = rows - half_h },
       }
     end
-    local quarter = math.max(2, math.floor(rows / 4))
+    local third = math.max(2, math.floor(rows / 3))
     local boxes = {}
-    for index = 1, 4 do
-      boxes[index] = { x = 1, y = top + (index - 1) * quarter, width = width,
-        height = index == 4 and (rows - 3 * quarter) or quarter }
+    for index = 1, 3 do
+      boxes[index] = { x = 1, y = top + (index - 1) * third, width = width,
+        height = index == 3 and (rows - 2 * third) or third }
     end
     return boxes
   end
@@ -161,7 +118,7 @@ function logistics_master_board.new(monitor)
       line(1, 1, width, string.format("%s  %d nodes", status.title or "Logistics",
         #(board.data.nodes or {})), "title")
       local boxes = layout(width, height)
-      local panels = { panel_nodes, panel_levels, panel_craftnet, panel_alerts }
+      local panels = { panel_nodes, panel_levels, panel_alerts }
       for index, box in ipairs(boxes) do
         if box.height >= 2 then
           panels[index](box)

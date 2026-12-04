@@ -1,5 +1,5 @@
 --- The logistics tool's full-screen interface (tabs: Overview, Catalog, Alarms,
--- Alerts, Storage, Nodes, Crafting) and the formatting it shares with the `logistics`
+-- Alerts, Storage, Nodes, Moves) and the formatting it shares with the `logistics`
 -- command. Kept apart from bin/logistics.lua so the command stays argument
 -- parsing and dispatch.
 -- @module logistics_tool
@@ -27,7 +27,7 @@ function logistics_tool.describe_fill(row)
 end
 
 --- What a chest is, in at most 8 characters, with what matters most about it: a port's
--- pairing (`port ok` / `pairing`), a depot, a hold chest; else its role.
+-- pairing (`port ok` / `pairing`), a depot; else its role.
 -- @tparam table row A row of the storages op.
 -- @treturn string
 function logistics_tool.role_text(row)
@@ -35,8 +35,6 @@ function logistics_tool.role_text(row)
     return row.port == "paired" and "port ok" or "pairing"
   elseif row.role == "output" and row.pos then
     return "depot"
-  elseif row.hold then
-    return "hold"
   end
   return tostring(row.role)
 end
@@ -291,7 +289,7 @@ function logistics_tool.run(connection)
     end,
     hints = { { "g", "Get" }, { "w", "Watch (*)" }, { "W", "Watch all" } },
     keys = {
-      -- Like `logistics get`: what is in stock now, the rest made after a yes.
+      -- Like `logistics get`: from stock to an output chest.
       g = function(row)
         local answers = ui.form("Get " .. row.label .. " (" .. row.count .. " stored)",
           { { label = "How many (" .. DEFAULT_REQUEST .. "): " } })
@@ -300,30 +298,10 @@ function logistics_tool.run(connection)
         end
         local count = tonumber(answers[1]) or DEFAULT_REQUEST
         local result, err = connection.call("request", { item = row.item, count = count })
-        local moved = result and result.moved or 0
-        if moved >= count then
-          return set_message(describe_request(result, count))
+        if not result then
+          return set_message(err, "error")
         end
-        local missing = count - moved
-        local output = result and result.output or nil
-        local answer = connection.call("order", { item = row.item, count = missing,
-          output = output, preview = true })
-        if not (answer and answer.preview and answer.preview.ok) then
-          return set_message(result and describe_request(result, count) or err, "warn")
-        end
-        local question = string.format("%s%d more can be made. Make them?",
-          moved > 0 and (moved .. " came from stock. ") or "", missing)
-        if not ui.confirm(question) then
-          return set_message(result and describe_request(result, count) or "Not made.")
-        end
-        local placed, order_error = connection.call("order", { item = row.item,
-          count = missing, output = output })
-        if placed then
-          set_message(string.format("Order #%d: %d %s; follow it with logistics orders.",
-            placed.order or 0, missing, row.label), "ok")
-        else
-          set_message(order_error, "error")
-        end
+        set_message(describe_request(result, count))
       end,
       w = function(row)
         local default = tostring(math.max(1, math.floor(row.count / 2)))
@@ -419,7 +397,7 @@ function logistics_tool.run(connection)
 
   -- An inventory's card: what it holds, its role and rules, and actions that start from
   -- the contents (a label from the main item, a filter ticked from what is inside).
-  local ROLE_CHOICES = { "storage", "input", "output", "ignore", "port", "machine", "recycle" }
+  local ROLE_CHOICES = { "storage", "input", "output", "ignore", "port" }
 
   -- One change from the card: what it did, or why not (the card shows either).
   local function card_change(call_args, done)
@@ -479,15 +457,12 @@ function logistics_tool.run(connection)
         return set_message(err, "error")
       end
       row = info
-      local rules = info.hold and ", hold chest" or ""
+      local rules = ""
       if type(info.filter) == "table" and #info.filter > 0 then
         rules = rules .. ", filter: " .. table.concat(info.filter, " ")
       end
       if info.twin_of then
         rules = rules .. ", the other half of " .. info.twin_of .. " (counted there)"
-      end
-      if info.hold then
-        rules = rules .. " (keeps only items held for crafting orders)"
       end
       local text = string.format("%s%s on %s: %s%s, %s.\n%s", note and (note .. "\n") or "",
         info.handle, info.node, info.role, rules, describe_fill(info),
@@ -517,24 +492,6 @@ function logistics_tool.run(connection)
           action("Remove the filter (anything may go in again)", function()
             return card_change({ storage = storage_ref(row), clear_filter = true },
                 "Filter removed: anything may go in again.")
-          end)
-        end
-        if info.hold then
-          action("Stop being a hold chest", function()
-            return card_change({ storage = storage_ref(row), hold = false },
-                "No longer a hold chest: it is ordinary storage again.")
-          end)
-        else
-          -- A hold chest empties itself of everything not held: ask, and say so plainly.
-          action("Make it a hold chest (crafting orders only; it empties itself)", function()
-            local question = string.format("A hold chest keeps only items held for crafting"
-              .. " orders. The %d item(s) in it now move to your other storage chests. Make"
-              .. " it a hold chest?", info.total or 0)
-            if not ui.confirm(question) then
-              return "Not changed."
-            end
-            return card_change({ storage = storage_ref(row), hold = true },
-                "Now a hold chest: its other items move out over the next rounds.")
           end)
         end
       end
@@ -634,7 +591,7 @@ function logistics_tool.run(connection)
       end
     end,
     hints = { { "Enter", "Open" }, { "f", "Find" }, { "m", "Map" }, { "l", "Label" },
-      { "s/i/o/x/t/c/y", "Role" }, { "p", "Position" }, { "d", "Forget" } },
+      { "s/i/o/x/t", "Role" }, { "p", "Position" }, { "d", "Forget" } },
     keys = {
       enter = function(row)
         if row.is_missing then
@@ -651,8 +608,6 @@ function logistics_tool.run(connection)
       o = function(row) set_role(row, "output") end,
       x = function(row) set_role(row, "ignore") end,
       t = function(row) set_role(row, "port") end,
-      c = function(row) set_role(row, "machine") end,
-      y = function(row) set_role(row, "recycle") end,
       d = forget,
     },
   }
@@ -672,57 +627,6 @@ function logistics_tool.run(connection)
       d = function(row)
         if ui.confirm("Forget node " .. row.name .. "? (It comes back if it reports.)") then
           run("forget_node", { node = row.name }, row.name .. " forgotten.")
-        end
-      end,
-    },
-  }
-
-  -- Crafting: jobs first, then what can be crafted.
-  tabs[7] = {
-    title = "Crafting",
-    searchable = true,
-    load = function()
-      local recipes, err = connection.call("recipes")
-      if not recipes then
-        return nil, err
-      end
-      local rows = {}
-      for _, job in ipairs(connection.call("jobs") or {}) do
-        job.is_job = true
-        rows[#rows + 1] = job
-      end
-      for _, recipe in ipairs(recipes) do
-        rows[#rows + 1] = recipe
-      end
-      return rows
-    end,
-    describe = function(row)
-      if row.is_job then
-        return string.format("%-8s %-18s %d/%d %s", row.state, ui.fit(row.item, 18),
-          row.made or 0, row.count or 0, row.note or "")
-      end
-      return logistics_tool.columns(logistics.display_name(row.label, row.item), row.count,
-        "on " .. tostring(row.node))
-    end,
-    role = function(row)
-      if row.is_job and row.state == "failed" then
-        return "error"
-      elseif row.is_job and row.state == "waiting" then
-        return "warn"
-      end
-      return row.is_job and "dim" or nil
-    end,
-    hints = { { "c", "Craft" } },
-    keys = {
-      c = function(row)
-        if row.is_job then
-          return set_message("Pick an item below the jobs.", "warn")
-        end
-        local answers = ui.form("Craft " .. row.label, { { label = "How many: ", default = "1" } })
-        if answers then
-          local count = tonumber(answers[1]) or 1
-          run("craft", { item = row.item, count = count },
-            "Crafting " .. count .. " " .. row.label .. " on " .. row.node .. ".")
         end
       end,
     },

@@ -1,7 +1,6 @@
 --- The hub: one view over every logistics node, plus the levels (watched items, alarms).
 -- This module has the nodes, their totals and the move log; logistics_hub_levels adds
--- levels and keep-stocked crafting, logistics_hub_routing adds requests, depots and
--- crossings.
+-- levels, logistics_hub_routing adds requests, depots and crossings.
 --
 -- The controller runs a hub over the nodes that report to it; a node without a
 -- controller runs one over itself (lone mode), so a starter base works with a single
@@ -27,11 +26,7 @@ logistics_hub.MAX_ALERTS = 20
 logistics_hub.MAX_MOVES = 200
 --- A node is shown as stale after this many rounds without a report.
 logistics_hub.STALE_ROUNDS = 3
---- Seconds before a low item is asked to be crafted again (when no job shows up).
-logistics_hub.CRAFT_RETRY_SECONDS = 60
---- Seconds before an item whose last job failed is asked again.
-logistics_hub.CRAFT_BACKOFF_SECONDS = 300
---- Levels (alarms, keep-stocked) are checked at most this often: with many nodes a
+--- Levels (alarms) are checked at most this often: with many nodes a
 -- report arrives every second or so, and one check covers them all.
 logistics_hub.LEVELS_SECONDS = 2
 --- After a restart with saved nodes, levels wait at most this long for every known node
@@ -102,11 +97,8 @@ end
 --             -> { moved, output } | nil, err: carries items between nodes (the
 --             controller's ports); without it items only move within one node
 --   port_status  optional function(node, handle) -> "paired" | "pairing", for ports
---   defer     optional function(job): run slow work (asking a node to craft) later,
---             outside the caller (the controller's work loop); default: right away
---   book      optional { state, save = function(state) -> true | nil, err }: CraftNet's
---             saved orders (craftnet_book) and how to save them; without it orders
---             live in memory only
+--   defer     optional function(job): run slow work (raising alerts) later, outside the
+--             caller (the controller's work loop); default: right away
 -- @treturn table hub
 function logistics_hub.new(options)
   local config = logistics.normalise(options.config)
@@ -152,7 +144,7 @@ function logistics_hub.new(options)
     return names
   end
 
-  -- Nodes that answer: routing (requests, crossings, crafting, finding a chest) skips
+  -- Nodes that answer: routing (requests, crossings, finding a chest) skips
   -- stale ones, whose last counts still go into the levels (the items exist, just out
   -- of reach while the node's chunk is unloaded).
   local function live_names(visible)
@@ -259,11 +251,7 @@ function logistics_hub.new(options)
   local function move_reason(from_block, to_block)
     local from_role = from_block and from_block.role
     local to_role = to_block and to_block.role
-    if from_block and from_block.hold then
-      return "out of a hold chest"
-    elseif to_block and to_block.hold then
-      return "into a hold chest"
-    elseif from_role == "input" then
+    if from_role == "input" then
       return "sorted from an input"
     elseif from_role == "port" then
       return "arrived through the port"
@@ -271,12 +259,6 @@ function logistics_hub.new(options)
       return "to the port, for another node"
     elseif to_role == "output" then
       return "delivered"
-    elseif to_role == "machine" then
-      return "to a machine"
-    elseif from_role == "machine" then
-      return "out of a machine"
-    elseif to_role == "recycle" then
-      return "to the recycler"
     elseif to_block and type(to_block.filter) == "table" and #to_block.filter > 0 then
       return "into its filtered chest"
     end
@@ -373,7 +355,6 @@ function logistics_hub.new(options)
     if hub.warm then
       hub.warm.waiting[name] = nil
     end
-    hub.note_crafting(entry)
     hub.check_nodes() -- a node that was stale is back
     record_moves(name, report.moves)
     hub.levels_due = true
@@ -384,8 +365,8 @@ function logistics_hub.new(options)
   -- Surviving a restart
   ---------------------------------------------------------------------------
 
-  --- Is the hub still waiting for known nodes after a restart? Alarms, alerts and
-  -- keep-stocked crafts wait meanwhile: with half the nodes missing, everything they
+  --- Is the hub still waiting for known nodes after a restart? Alarms and alerts wait
+  -- meanwhile: with half the nodes missing, everything they
   -- hold would look low for a moment.
   -- @treturn boolean
   function hub.is_warming()
@@ -492,13 +473,12 @@ function logistics_hub.new(options)
         is_stale = is_stale(entry),
         pos = entry.report.pos,
         kind = entry.report.kind,
-        load = entry.report.crafting and entry.report.crafting.load or nil,
       }
     end
     return rows
   end
 
-  -- The levels (alarms, keep-stocked crafting) and the routing (requests, depots,
+  -- The levels (alarms) and the routing (requests, depots,
   -- crossings) are in their own modules; they share these internals.
   local internal = {
     options = options,
@@ -511,7 +491,6 @@ function logistics_hub.new(options)
   }
   import("logistics_hub_levels").attach(hub, internal)
   import("logistics_hub_routing").attach(hub, internal)
-  import("logistics_hub_craftnet").attach(hub, internal)
 
   return hub
 end

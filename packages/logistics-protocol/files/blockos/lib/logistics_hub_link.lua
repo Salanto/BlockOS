@@ -1,8 +1,7 @@
---- HubLink: how the services on a node (the crafter, the node itself) reach their hub,
--- wherever it is. One place decides between the controller on this computer (called
--- directly), the controller on another computer (rpc, protocol logistics_client.PROTOCOL)
--- and, with no controller at all, the node's own hub, which answers only what makes sense
--- alone (claims and the library: there are no other nodes to fetch from or send to).
+--- HubLink: how a node reaches its hub, wherever it is. One place decides between the
+-- controller on this computer (called directly) and the controller on another computer
+-- (rpc, protocol logistics_client.PROTOCOL). Without a controller there are no other
+-- nodes to send items to, so there is nothing to ask.
 -- Callers use the same operation names and arguments as the rpc handlers.
 -- @module logistics_hub_link
 
@@ -22,22 +21,10 @@ logistics_hub_link.env = {
 
 -- Direct calls on a hub in this computer, by operation (the handlers' arguments).
 local DIRECT = {
-  supply = function(hub, args)
-    return hub.supply(args.node, args.item, args.count, args.target, nil, args.tag)
-  end,
   deposit = function(hub, args)
     return hub.deposit(args.node, args.items)
   end,
-  claim = function(hub, args)
-    return hub.claim(args.node, args.ask, args.free)
-  end,
-  library = function(hub)
-    return hub.library_get()
-  end,
 }
-
--- What a node's own hub (no controller anywhere) can answer.
-local ALONE = { claim = true, library = true }
 
 --- Create the link of a node.
 -- @tparam table node The logistics node (its controller_id says where a remote controller is).
@@ -66,10 +53,6 @@ function logistics_hub_link.new(node)
     end
     if node.controller_id then
       return env.rpc_call(node.controller_id, op, args, options)
-    end
-    local own = env.service("logistics.hub")
-    if own and own.hub and ALONE[op] then
-      return direct(own.hub, args)
     end
     return nil, "no controller to ask"
   end

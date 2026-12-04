@@ -231,18 +231,10 @@ return function(t)
     t.eq(next(w.ports.in_use), nil, "released after the crossing, however it went")
   end)
 
-  t.it("a node is storage, combined or crafting by its chests and crafter", function()
+  t.it("a node is storage or an access point by its chests", function()
     local w = setup()
     t.eq(w.node_a.kind(), "storage")
-    w.node_a.crafter = { summary = function() return {} end }
-    t.eq(w.node_a.kind(), "combined")
-    local _, api_for = new_world()
-    local machines_only = new_node(api_for("a"), { chest_1 = "machine", chest_2 = "port" },
-      function() return 0 end)
-    machines_only.round()
-    machines_only.crafter = { summary = function() return { claims = true } end }
-    t.eq(machines_only.kind(), "crafting")
-    t.eq(machines_only.report().kind, "crafting", "nodes say what they are")
+    t.eq(w.node_a.report().kind, "storage", "nodes say what they are")
   end)
 
   t.it("a node shows what one inventory holds, most first, for identifying it", function()
@@ -269,45 +261,10 @@ return function(t)
       return { moved = 0 }
     end
     node.round()
-    t.eq(node.kind(), "access", "no storage chests, no crafter")
+    t.eq(node.kind(), "access", "no storage chests")
     t.eq(count(chests.a_port, "iron"), 50, "the input went into the port")
     t.eq(sent[1] and sent[1].iron, 50, "and the controller was asked to carry it home")
     t.eq(node.report().kind, "access")
-  end)
-
-  t.it("a crafting-only node sends results home through its port", function()
-    local chests, api_for = new_world()
-    local now = 0
-    local node = new_node(api_for("a"), { chest_1 = "machine", chest_2 = "port" },
-      function() return now end)
-    node.round()
-    local sent = {}
-    node.deposit = function(items)
-      sent[#sent + 1] = items
-      return { moved = 0 }
-    end
-    local moved = assert(node.retrieve("chest_1"))
-    t.eq(moved, 50, "the machine block emptied into the port")
-    t.eq(count(chests.a_port, "iron"), 50)
-    t.eq(sent[1].iron, 50, "and the controller was asked to carry them home")
-    node.flush_port()
-    t.eq(#sent, 2, "what still waits in the port is sent again")
-    node.flush_port()
-    t.eq(#sent, 2, "but not every round")
-  end)
-
-  t.it("a node with storage empties a machine block into its storage", function()
-    local chests, api_for = new_world()
-    -- chest_1 is a machine holding 8 dirt (a result), chest_3 the storage it goes to.
-    local roles = { chest_1 = "machine", chest_2 = "port", chest_3 = "storage" }
-    local node = new_node(api_for("b"), roles, function() return 0 end)
-    node.round()
-    t.eq(node.retrieve("chest_1", 2), 0, "only slot 2 (empty): the dirt in slot 1 stays")
-    t.eq(count(chests.b_store, "dirt"), 8)
-    local moved = assert(node.retrieve("chest_1"))
-    t.eq(moved, 8, "the machine block emptied")
-    t.eq(count(chests.b_out, "dirt"), 8, "into the storage chest")
-    t.eq(count(chests.b_store, "dirt"), 0)
   end)
 
   t.it("a deposit crossing starts in one port and ends in the other", function()

@@ -564,7 +564,7 @@ return function(t)
     t.ok(err and err:find("bad request"), tostring(err))
   end)
 
-  t.it("the logistics hub brokers silent nodes and failed crafting", function()
+  t.it("the logistics hub brokers silent nodes", function()
     local import = t.fresh_import()
     import("roles").env.is_joined = function() return false end
     local hub_module = import("logistics_hub")
@@ -577,17 +577,16 @@ return function(t)
       hostname = "controller",
       raise_alert = function(fields) raised[#raised + 1] = fields end,
     })
-    local function report(jobs)
+    local function report()
       hub.update("ores", {
         totals = {},
         blocks = { { handle = "chest_1", role = "storage" } },
         sources = 1,
         poll_seconds = 10,
-        crafting = jobs and { recipes = {}, jobs = jobs } or nil,
       }, {})
     end
-    report({ { item = "minecraft:torch", state = "failed", note = "old", at = 100 } })
-    t.eq(#raised, 0, "jobs from before the hub heard of the node are not raised")
+    report()
+    t.eq(#raised, 0)
     now = 31
     hub.check_nodes()
     t.eq(raised[1].level, "warn")
@@ -595,18 +594,9 @@ return function(t)
     t.eq(raised[1].source, "logistics")
     hub.check_nodes()
     t.eq(#raised, 1, "once")
-    report({
-      { item = "minecraft:torch", state = "failed", note = "missing coal", made = 2,
-        count = 8, at = 200 },
-      { item = "minecraft:torch", state = "failed", note = "old", at = 100 },
-    })
-    t.eq(raised[2].key, "craft/minecraft:torch")
-    t.eq(raised[2].level, "warn")
-    t.ok(raised[2].text:find("missing coal"), raised[2].text)
-    t.eq(raised[3].key, "node/ores")
-    t.eq(raised[3].level, "ok", "the node is back")
-    report({ { item = "minecraft:torch", state = "done", at = 300 } })
-    t.eq(raised[4].level, "ok", "crafting works again")
-    t.ok(import("alerts").alert(raised[2]), "valid alerts")
+    report()
+    t.eq(raised[2].key, "node/ores")
+    t.eq(raised[2].level, "ok", "the node is back")
+    t.ok(import("alerts").alert(raised[1]), "valid alerts")
   end)
 end

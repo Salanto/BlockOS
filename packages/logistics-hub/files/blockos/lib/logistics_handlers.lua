@@ -3,7 +3,7 @@
 --
 -- Who may do what follows the module roles (see roles.lua):
 --   standalone, or in a domain before `domain setup logistics`: open to everyone
---   managed:  logistics-users    look, request items, find chests, start crafting
+--   managed:  logistics-users    look, request items, find chests
 --             logistics-admins   also levels, alarms, storage roles, nodes
 --             (domain-admins count as logistics admins)
 --   a node whose role logistics-node-<node> exists is only seen by its members
@@ -142,7 +142,6 @@ function logistics_handlers.new(hub)
   end
 
   handlers.catalog = user_op(function(_, _, visible)
-    local craftable = hub.craftable(visible)
     local items = {}
     local totals = hub.totals(visible)
     for item, found in pairs(totals) do
@@ -153,7 +152,6 @@ function logistics_handlers.new(hub)
           count = found.count,
           nodes = found.nodes,
           is_watched = hub.config.watches[item] ~= nil,
-          can_craft = craftable[item] ~= nil,
         }
       end
     end
@@ -293,164 +291,7 @@ function logistics_handlers.new(hub)
     return { log = hub.move_log, seq = hub.move_seq, moves = newer }
   end))
 
-  -- Crafting --------------------------------------------------------------
-
-  handlers.jobs = user_op(function(_, _, visible)
-    return hub.jobs(visible)
-  end)
-
-  --- Items some node can craft (also ones not in storage at all).
-  handlers.recipes = user_op(function(_, _, visible)
-    local rows = {}
-    for item, node in pairs(hub.craftable(visible)) do
-      local found = hub.totals(visible)[item]
-      rows[#rows + 1] = { item = item, node = node, label = found and found.label or item,
-        count = found and found.count or 0 }
-    end
-    table.sort(rows, function(a, b) return tostring(a.label) < tostring(b.label) end)
-    return rows
-  end)
-
-  -- Craftable items may have none in storage yet: look among the recipes too.
-  local function find_craftable(query, visible)
-    local names = {}
-    for item, found in pairs(hub.totals(visible)) do
-      names[item] = { label = found.label }
-    end
-    for item in pairs(hub.craftable(visible)) do
-      names[item] = names[item] or { label = item }
-    end
-    local item, err = logistics.find_item(names, query)
-    if not item then
-      return nil, err
-    end
-    return item, names[item].label
-  end
-
-  -- Place a CraftNet order (craft is an order without an output).
-  local function place_order(ctx, args, visible)
-    local item, label_or_error = find_craftable(args.item, visible)
-    if not item then
-      return nil, label_or_error
-    end
-    if args.preview then
-      local preview = hub.preview(item, math.floor(args.count), visible)
-      preview.item, preview.label, preview.count = item, label_or_error, math.floor(args.count)
-      return { preview = preview }
-    end
-    local output = nil
-    if args.output then
-      local output_error
-      output, output_error = logistics.find_block(hub.list_storages(visible), args.output)
-      if not output then
-        return nil, output_error
-      end
-    end
-    local by = ctx.sender and ("#" .. tostring(ctx.sender)) or nil
-    local result, order_error = hub.order(item, math.floor(args.count), output, by, visible,
-      label_or_error)
-    if not result then
-      return nil, order_error
-    end
-    result.label = label_or_error
-    return result
-  end
-
-  handlers.craft = with_args(ARGS.craft, user_op(place_order))
-  handlers.order = with_args(ARGS.order, user_op(place_order))
-
-  --- Orders and refills, newest first.
-  handlers.orders = user_op(function()
-    return hub.orders()
-  end)
-
-  --- An order's chain: each part's state, why it waits, and the order's log.
-  handlers.order_status = with_args(ARGS.order_id, user_op(function(_, args)
-    return hub.order_status(math.floor(args.id))
-  end))
-
-  handlers.order_cancel = with_args(ARGS.order_id, user_op(function(_, args)
-    return hub.order_cancel(math.floor(args.id))
-  end))
-
-  handlers.order_resume = with_args(ARGS.order_id, user_op(function(_, args)
-    return hub.order_resume(math.floor(args.id))
-  end))
-
-  --- The shared recipe library (any user may look; nodes fetch it too).
-  handlers.library = function(ctx)
-    local ok, err = require_user(ctx)
-    if not ok and not ctx.computer_token then
-      return nil, err
-    end
-    return hub.library_get()
-  end
-
-  handlers.library_set = with_args(ARGS.library_set, function(ctx, args)
-    local ok, err = require_admin(ctx)
-    if not ok then
-      return nil, err
-    end
-    return hub.library_set(args.recipe)
-  end)
-
-  handlers.library_del = with_args(ARGS.library_del, function(ctx, args)
-    local ok, err = require_admin(ctx)
-    if not ok then
-      return nil, err
-    end
-    return hub.library_del(args.item)
-  end)
-
-  handlers.path_order = with_args(ARGS.path_order, function(ctx, args)
-    local ok, err = require_admin(ctx)
-    if not ok then
-      return nil, err
-    end
-    return hub.path_order_set(args.item, args.order)
-  end)
-
-  --- Machine slots per node and in total (the capability map).
-  handlers.capabilities = user_op(function(_, _, visible)
-    return hub.capabilities(visible)
-  end)
-
-  -- A crafting node with free machines asks for work: a joined computer in a domain,
-  -- anyone without one. Asking again with the same `ask` returns the same answer.
-  handlers.claim = with_args(ARGS.claim, function(ctx, args)
-    local ok, err = rpc.require_computer_if_joined(ctx)
-    if not ok then
-      return nil, err
-    end
-    local free = {}
-    for item, offer in pairs(args.free) do
-      if type(item) == "string" and type(offer) == "table" and type(offer.runs) == "number" then
-        free[item] = { runs = offer.runs, makes = tonumber(offer.makes) or 1 }
-      end
-    end
-    return hub.claim(args.node, args.ask, free)
-  end)
-
-  -- From a node's crafter: a joined computer in a domain, anyone without one.
-  handlers.supply = with_args(ARGS.supply, function(ctx, args)
-    local ok, err = rpc.require_computer_if_joined(ctx)
-    if not ok then
-      return nil, err
-    end
-    -- Private nodes (their role exists) never give to another node's crafting: one
-    -- player's recipe must not empty another's storage.
-    local roles = roles_module()
-    local function may_give(node)
-      if not (roles and roles.env.is_joined()) then
-        return true
-      end
-      return roles.info(logistics.NODE_ROLE_PREFIX .. node) == nil
-    end
-    return hub.supply(args.node, args.item, math.floor(args.count), args.target, may_give,
-      args.tag)
-  end)
-
-  -- From a crafting-only node: a joined computer in a domain, anyone without one.
+  -- From a node (its port): a joined computer in a domain, anyone without one.
   handlers.deposit = with_args(ARGS.deposit, function(ctx, args)
     local ok, err = rpc.require_computer_if_joined(ctx)
     if not ok then
@@ -511,7 +352,6 @@ function logistics_handlers.new(hub)
         forget = args.forget,
         filter = args.filter,
         clear_filter = args.clear_filter,
-        hold = args.hold,
       })
     end)
   end)
@@ -563,8 +403,8 @@ function logistics_handlers.new(hub)
     return result
   end))
 
-  -- Moving items and starting crafts must never happen twice for one request.
-  for _, op in ipairs({ "request", "craft", "order", "supply", "deposit" }) do
+  -- Moving items must never happen twice for one request.
+  for _, op in ipairs({ "request", "deposit" }) do
     rpc.once(handlers[op])
   end
   return handlers, require_admin

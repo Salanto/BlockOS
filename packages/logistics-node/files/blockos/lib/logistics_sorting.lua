@@ -51,23 +51,21 @@ end
 -- Storage blocks of the same source, the ones already holding the item first (to top up
 -- stacks there), then the rest in their usual order.
 --   "store": where an item may go. Chests whose filter names it first, then chests
---     without a filter; never a filtered chest that does not take it, never a hold chest
---     (only keep_holds puts items there).
---   "take": where it may come from. Hold chests last: what is in them is held for
---     orders, and the hub only lets a caller take held items it is owed.
+--     without a filter; never a filtered chest that does not take it.
+--   "take": where it may come from: any storage chest.
 local function storage_targets(inventories, source, item, purpose)
-  local groups = { {}, {}, {}, {}, {}, {} }
+  local groups = { {}, {}, {}, {} }
   for _, inventory in ipairs(inventories) do
     -- The second half of a double chest is the same slots as its first half: use one.
     if inventory.role == "storage" and not inventory.twin_of
       and reaches(inventory.source, source) then
       local group = nil
       if purpose == "store" then
-        if not inventory.hold and logistics.filter_accepts(inventory.filter, item) then
+        if logistics.filter_accepts(inventory.filter, item) then
           group = inventory.filter and 1 or 3
         end
       else
-        group = inventory.hold and 5 or 1
+        group = 1
       end
       if group then
         group = group + (holds(inventory, item) and 0 or 1)
@@ -86,7 +84,7 @@ end
 -- Does a chest of this node have a filter that takes the item?
 local function has_local_filter(inventories, key)
   for _, inventory in ipairs(inventories) do
-    if inventory.role == "storage" and not inventory.twin_of and not inventory.hold
+    if inventory.role == "storage" and not inventory.twin_of
       and inventory.filter and logistics.filter_accepts(inventory.filter, key) then
       return true
     end
@@ -120,7 +118,7 @@ local function send_away(inventories, input, slot, stack, on_move, sent)
 end
 
 local function sort_slot(inventories, input, slot, stack, moves_left, on_move, options)
-  options = options or {} -- emptying a machine block passes none
+  options = options or {}
   local remaining = stack.count
   local moves = 0
   local key = logistics.item_key(stack)
@@ -290,59 +288,8 @@ function logistics_sorting.deliver(inventories, item, count, target, on_move, to
   return { moved = moved, output = output.handle }
 end
 
---- Keep held items in the hold chests: top them up from the other storage chests to the
--- counts the controller asked for, and move what is no longer held back out.
--- @tparam {table...} inventories
--- @tparam table targets [item] = count to keep in hold chests
--- @tparam[opt] function on_move
--- @tparam[opt] number max_moves
--- @treturn number moves made
-function logistics_sorting.keep_holds(inventories, targets, on_move, max_moves)
-  max_moves = max_moves or logistics_sorting.MAX_MOVES
-  local hold_chests, in_hold = {}, {}
-  for _, inventory in ipairs(inventories) do
-    if inventory.role == "storage" and inventory.hold and can_move(inventory.source) then
-      hold_chests[#hold_chests + 1] = inventory
-      for key, found in pairs(inventory.items or {}) do
-        in_hold[key] = (in_hold[key] or 0) + (type(found) == "table" and found.count or found)
-      end
-    end
-  end
-  local moves = 0
-  for _, chest in ipairs(hold_chests) do
-    -- Top up what is held.
-    for item, want in pairs(targets) do
-      local missing = want - logistics.count_of(in_hold, item)
-      for _, storage in ipairs(storage_targets(inventories, chest.source, item, "take")) do
-        if missing <= 0 or moves >= max_moves or storage.hold then
-          break
-        end
-        if holds(storage, item) then
-          local moved = take_from(storage, chest, item, missing, on_move)
-          moves, missing = moves + 1, missing - moved
-          in_hold[item] = (in_hold[item] or 0) + moved
-        end
-      end
-    end
-    -- Move out what is no longer held (or more than is).
-    for key in pairs(chest.items or {}) do
-      local surplus = logistics.count_of(in_hold, key) - (targets[key]
-        or targets[logistics.base_item(key)] or 0)
-      for _, target in ipairs(storage_targets(inventories, chest.source, key, "store")) do
-        if surplus <= 0 or moves >= max_moves then
-          break
-        end
-        local moved = take_from(chest, target, key, surplus, on_move)
-        moves, surplus = moves + 1, surplus - moved
-        in_hold[key] = (in_hold[key] or 0) - moved
-      end
-    end
-  end
-  return moves
-end
-
 --- Tidy: move what plain storage chests hold into this node's filtered chests that take
--- it (`logistics tidy`). Hold chests and second halves of double chests are left alone.
+-- it (`logistics tidy`). Second halves of double chests are left alone.
 -- @tparam {table...} inventories
 -- @tparam[opt] function on_move
 -- @tparam[opt] number max_moves
@@ -351,7 +298,7 @@ function logistics_sorting.tidy(inventories, on_move, max_moves)
   max_moves = max_moves or logistics_sorting.MAX_MOVES
   local moves, moved_total = 0, 0
   for _, chest in ipairs(inventories) do
-    local is_plain = chest.role == "storage" and not chest.filter and not chest.hold
+    local is_plain = chest.role == "storage" and not chest.filter
       and not chest.twin_of and can_move(chest.source)
     for key, found in pairs(is_plain and chest.items or {}) do
       local left = type(found) == "table" and found.count or found
@@ -381,83 +328,6 @@ function logistics_sorting.to_port(inventories, item, count, port_handle, on_mov
   return logistics_sorting.deliver(inventories, item, count, port, on_move)
 end
 
---- Move items from storage into a machine block (a crafting supply step).
--- @treturn[1] table { moved, output }
--- @treturn[2] nil
--- @treturn[2] string error message
-function logistics_sorting.supply(inventories, item, count, machine_handle, on_move, to_slot)
-  local machine = find_block(inventories, "machine", machine_handle)
-  if not machine then
-    return nil, "no machine called " .. tostring(machine_handle)
-  end
-  return logistics_sorting.deliver(inventories, item, count, machine, on_move, to_slot)
-end
-
---- Send items to the recycler: out of one block (scrap left in a machine), or out of
--- storage when no block is given.
--- @treturn[1] number Items moved (0 when there is no recycle block).
--- @treturn[2] nil
--- @treturn[2] string error message
-function logistics_sorting.to_recycle(inventories, item, count, from_handle, on_move)
-  local recycler = find_block(inventories, "recycle")
-  if not recycler then
-    return 0
-  end
-  if not from_handle then
-    return logistics_sorting.deliver(inventories, item, count, recycler, on_move).moved
-  end
-  for _, inventory in ipairs(inventories) do
-    if inventory.handle == from_handle and can_move(inventory.source) then
-      return (take_from(inventory, recycler, item, count, on_move))
-    end
-  end
-  return nil, "no block called " .. tostring(from_handle)
-end
-
--- Only the given slot of a listing (or the whole listing).
-local function only_slot(slots, slot)
-  if not slot then
-    return slots
-  end
-  return { [slot] = slots[slot] }
-end
-
---- Move everything out of one block into storage (crafting results, or what is left
--- after a failed attempt).
--- @tparam[opt] number slot Only this slot (a furnace's output).
--- @treturn[1] number Items moved.
--- @treturn[2] nil
--- @treturn[2] string error message
-function logistics_sorting.empty_block(inventories, handle, on_move, slot)
-  local block = nil
-  for _, inventory in ipairs(inventories) do
-    if inventory.handle == handle and can_move(inventory.source) then
-      block = inventory
-    end
-  end
-  if not block then
-    return nil, "no block called " .. tostring(handle)
-  end
-  local ok, slots = pcall(block.source.list, block.handle)
-  if not ok then
-    return nil, tostring(slots)
-  end
-  local moved = 0
-  for each, stack in pairs(only_slot(slots, slot)) do
-    local _, err = sort_slot(inventories, block, each, stack, logistics_sorting.MAX_MOVES,
-      function(from, to, item, count)
-        moved = moved + count
-        if on_move then
-          on_move(from, to, item, count)
-        end
-      end)
-    if err then
-      return moved > 0 and moved or nil, err
-    end
-  end
-  return moved
-end
-
 --- Move items that arrived in a port on to an output.
 -- @treturn[1] table { moved, output }
 -- @treturn[2] nil
@@ -465,9 +335,7 @@ end
 function logistics_sorting.from_port(inventories, port_handle, item, count, output_handle,
     on_move)
   local port = find_block(inventories, "port", port_handle)
-  -- Usually an output; a crafting node also has ingredients brought to a machine.
   local output = find_output(inventories, output_handle)
-    or (output_handle and find_block(inventories, "machine", output_handle))
   if not port then
     return nil, "no port called " .. tostring(port_handle)
   end
@@ -487,66 +355,6 @@ function logistics_sorting.from_port(inventories, port_handle, item, count, outp
   return { moved = moved, output = output.handle, left = left }
 end
 
---- Move everything in a block (a machine's outbox) into a port: how a crafting-only node,
--- which has no storage of its own, sends results home.
--- @tparam table inventories
--- @tparam string handle The block.
--- @tparam[opt] string port_handle A port (default: the first).
--- @tparam[opt] function on_move
--- @treturn[1] table { moved, items = { [item] = count }, port }
--- @treturn[2] nil
--- @treturn[2] string error message
-function logistics_sorting.block_to_port(inventories, handle, port_handle, on_move, slot)
-  local block = nil
-  for _, inventory in ipairs(inventories) do
-    if inventory.handle == handle and can_move(inventory.source) then
-      block = inventory
-    end
-  end
-  if not block then
-    return nil, "no block called " .. tostring(handle)
-  end
-  local port = find_block(inventories, "port", port_handle)
-  if not port then
-    return nil, "no port: a crafting-only node sends its results home through one"
-  end
-  local ok, slots = pcall(block.source.list, block.handle)
-  if not ok then
-    return nil, tostring(slots)
-  end
-  local items, moved = {}, 0
-  for each, stack in pairs(only_slot(slots, slot)) do
-    local pushed, count = pcall(block.source.push, block.handle, port.handle, each)
-    if pushed and (count or 0) > 0 then
-      local key = logistics.item_key(stack)
-      items[key] = (items[key] or 0) + count
-      moved = moved + count
-      if on_move then
-        on_move(block.handle, port.handle, key, count)
-      end
-    end
-  end
-  return { moved = moved, items = items, port = port.handle }
-end
-
---- What a port holds now: [item] = count.
--- @tparam table inventories
--- @tparam[opt] string port_handle
--- @treturn table
-function logistics_sorting.port_contents(inventories, port_handle)
-  local port = find_block(inventories, "port", port_handle)
-  local items = {}
-  if not port then
-    return items
-  end
-  local ok, slots = pcall(port.source.list, port.handle)
-  for _, stack in pairs(ok and slots or {}) do
-    local key = logistics.item_key(stack)
-    items[key] = (items[key] or 0) + stack.count
-  end
-  return items
-end
-
 --- Put one item from storage into a port, so the controller can tell which block on
 -- the main cable it is (the one that changed). It is sorted back later.
 -- @treturn[1] table { item }
@@ -558,7 +366,7 @@ function logistics_sorting.push_marker(inventories, port_handle, on_move)
     return nil, "no port called " .. tostring(port_handle)
   end
   for _, storage in ipairs(inventories) do
-    if storage.role == "storage" and not storage.hold and storage.source == port.source
+    if storage.role == "storage" and storage.source == port.source
       and storage.items then
       for item in pairs(storage.items) do
         local moved = take_from(storage, port, item, 1, on_move)

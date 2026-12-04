@@ -228,12 +228,7 @@ end
 --   port      also on the main cable: items cross to other nodes through it (the
 --             controller moves them port to port); anything left in it is sorted
 --             back into storage like an input
---   machine   a crafting machine's block (logistics-crafting supplies it and takes the
---             results out); never counted or sorted into
---   recycle   the input of a recycling setup (e.g. Create crushing wheels): scrap from
---             failed crafts goes here instead of into storage; point the recycler's
---             output at an input chest and what it recovers is sorted back
-logistics.ROLES = { "storage", "input", "output", "ignore", "port", "machine", "recycle" }
+logistics.ROLES = { "storage", "input", "output", "ignore", "port" }
 logistics.DEFAULT_ROLE = "storage"
 logistics.MAX_LABEL_LENGTH = 32
 
@@ -384,16 +379,14 @@ function logistics.filter_accepts(filter, key)
   return false
 end
 
---- Set a storage chest's rules: which items it takes (filter) and whether it is a hold
--- chest (keeps what CraftNet holds, out of reach of AE2, terminals and players' hands).
+--- Set a storage chest's rules: which items it takes (filter).
 -- @tparam table config A node config.
 -- @tparam string handle
 -- @tparam[opt] table|boolean filter { entry... }; false clears it
--- @tparam[opt] boolean hold
 -- @treturn[1] true
 -- @treturn[2] nil
 -- @treturn[2] string error message
-function logistics.set_storage_rules(config, handle, filter, hold)
+function logistics.set_storage_rules(config, handle, filter)
   local entry = config.storages[handle] or {}
   if filter == false then
     entry.filter = nil
@@ -409,9 +402,6 @@ function logistics.set_storage_rules(config, handle, filter, hold)
       clean[#clean + 1] = item
     end
     entry.filter = clean
-  end
-  if hold ~= nil then
-    entry.hold = hold or nil
   end
   config.storages[handle] = next(entry) ~= nil and entry or nil
   return true

@@ -32,22 +32,7 @@ logistics_client.REPORT_SCHEMA = {
   sources = { type = "number", optional = true },
   poll_seconds = { type = "number", optional = true },
   pos = { type = "table", optional = true },
-  crafting = { type = "table", optional = true }, -- { recipes = {item...}, jobs = {...} }
-  kind = { type = "string", optional = true, max = 16 }, -- storage|combined|crafting|access
-  hold = { type = "boolean", optional = true }, -- it has a hold chest
-}
-
---- The crafting part of a node's report (logistics-crafter's summary). Every field is
--- optional, so older crafters still pass.
-logistics_client.CRAFTING_SCHEMA = {
-  recipes = { type = "table", optional = true }, -- { item... } it can make
-  needs = { type = "table", optional = true },   -- [item] = { [ingredient] = per run }
-  makes = { type = "table", optional = true },   -- [item] = per run
-  kinds = { type = "table", optional = true },   -- [item] = cell kind
-  jobs = { type = "table", optional = true },    -- { { item, count, made, state, tag? } }
-  claims = { type = "boolean", optional = true },
-  units = { type = "table", optional = true },   -- [unit] = { slots, busy, kind?, cell? }
-  load = { type = "number", optional = true },   -- 0..1 of its rounds used
+  kind = { type = "string", optional = true, max = 16 }, -- storage|access
 }
 
 --- Build a node's report event, checked against REPORT_SCHEMA before it goes out.
@@ -60,13 +45,6 @@ function logistics_client.report_event(report)
   if not ok then
     return nil, err
   end
-  if report.crafting then
-    local crafting_ok, crafting_error = wire.validate(report.crafting,
-      logistics_client.CRAFTING_SCHEMA)
-    if not crafting_ok then
-      return nil, "crafting: " .. tostring(crafting_error)
-    end
-  end
   return wire.event(logistics_client.REPORT_TOPIC, report)
 end
 
@@ -75,12 +53,10 @@ local BLOCK = { type = "string", max = 64 }
 local COUNT = { type = "number", min = 1 }
 local HOLD = { type = "string", optional = true, max = 40 }
 local SEARCH = { type = "string", optional = true, max = 40 }
-local TAG = { type = "string", optional = true, max = 16 }
 
 --- Argument schemas of the hub's operations (protocol PROTOCOL), by schema name, declared
 -- once: the hub's handlers check every request against them (rpc.with_args), and clients
--- can check what they send. Several operations may share one (order_id); operations
--- without arguments have none. Who calls each operation is in AUDIENCE.
+-- can check what they send. Several operations may share one; operations without arguments have none. Who calls each operation is in AUDIENCE.
 logistics_client.OPS = {
   item = { item = ITEM },
   watch = {
@@ -106,7 +82,6 @@ logistics_client.OPS = {
     forget = { type = "boolean", optional = true }, -- drop the entry (missing chests)
     filter = { type = "table", optional = true }, -- { item id | mod:* ... }
     clear_filter = { type = "boolean", optional = true },
-    hold = { type = "boolean", optional = true }, -- a hold chest (held items only)
   },
   moves = { since = { type = "number", optional = true } },
   -- One inventory and what it holds (node/name, name or label).
@@ -120,34 +95,9 @@ logistics_client.OPS = {
     near = { type = "table", optional = true },
   },
   depots = { near = { type = "table", optional = true } },
-  craft = { item = ITEM, count = { type = "number", min = 1 } },
-  -- CraftNet orders: `output` like request's (delivered there once made).
-  order = {
-    item = ITEM,
-    count = { type = "number", min = 1 },
-    output = { type = "string", optional = true, max = 96 },
-    preview = { type = "boolean", optional = true }, -- only say what it would take
-  },
-  order_id = { id = { type = "number", min = 1 } },
-  library_set = { recipe = "table" },
-  library_del = { item = ITEM },
-  path_order = { item = ITEM, order = { type = "table", optional = true } },
-  -- A crafting node asks for work: `free` [item] = { runs, makes } (logistics_hub_craftnet).
-  claim = {
-    node = { type = "string", max = 32 },
-    ask = { type = "string", max = 40 },
-    free = "table",
-  },
-  -- A node's crafter asks for an ingredient it lacks, to go into one of its machines.
-  supply = {
-    node = { type = "string", max = 32 },
-    item = ITEM,
-    count = { type = "number", min = 1 },
-    target = { type = "string", max = 64 },
-    tag = { type = "string", optional = true, max = 16 }, -- the batch it is for
-  },
   node = { node = { type = "string", max = 32 } },
-  -- A crafting-only node sends what waits in its port home.
+  -- A node sends items from its port to the node whose chests take them (access points,
+  -- items a filtered chest elsewhere takes).
   deposit = { node = { type = "string", max = 32 }, items = "table" },
 }
 
@@ -156,16 +106,13 @@ logistics_client.OPS = {
 -- domain, anyone without one).
 logistics_client.AUDIENCE = {
   status = "player", alerts = "player", catalog = "player", watches = "player",
-  nodes = "player", storages = "player", moves = "player", jobs = "player",
-  recipes = "player", craft = "player", order = "player", orders = "player",
-  order_status = "player", order_cancel = "player", order_resume = "player",
-  library = "player", capabilities = "player", depots = "player",
+  nodes = "player", storages = "player", moves = "player", depots = "player",
   subscribe_moves = "player", find_start = "player", find_finish = "player",
   request = "player", outputs = "player", inspect = "player", tidy = "player",
   watch = "admin", unwatch = "admin", watch_all = "admin", settings = "admin",
   forget_node = "admin", set_storage = "admin", import_levels = "admin",
-  library_set = "admin", library_del = "admin", path_order = "admin", test_sound = "admin",
-  claim = "machine", supply = "machine", deposit = "machine",
+  test_sound = "admin",
+  deposit = "machine",
 }
 
 --- The operations a controller (or a hub on the node's computer) calls on a node
@@ -186,7 +133,6 @@ logistics_client.NODE_OPS = {
     forget = { type = "boolean", optional = true },
     filter = { type = "table", optional = true }, -- { item id | mod:* ... }
     clear_filter = { type = "boolean", optional = true },
-    hold = { type = "boolean", optional = true }, -- a hold chest (held items only)
   } },
   -- What one inventory holds (identifying it), read-only.
   inspect = { args = { "storage" }, timeout = 8, schema = { storage = BLOCK } },
@@ -194,8 +140,6 @@ logistics_client.NODE_OPS = {
   tidy = { args = {}, once = true, timeout = 30, schema = {} },
   -- The filters of storage chests on other nodes: items they take go there from inputs.
   away_sync = { args = { "items" }, schema = { items = { type = "table" } } },
-  -- How many of each item to keep in this node's hold chests (what CraftNet holds).
-  hold_sync = { args = { "items" }, schema = { items = { type = "table" } } },
   find_start = { args = { "id" }, timeout = 8, schema = { id = SEARCH } },
   find_finish = { args = { "id" }, timeout = 8, schema = { id = SEARCH } },
   -- `hold` names one crossing: each holds the ports until its own last step.
@@ -207,10 +151,6 @@ logistics_client.NODE_OPS = {
     timeout = 12, schema = { port = BLOCK, item = ITEM, count = COUNT,
       output = { type = "string", optional = true, max = 64 }, hold = HOLD } },
   push_marker = { args = { "port" }, once = true, schema = { port = BLOCK } },
-  -- `tag`: CraftNet's job tag "<demand>.<attempt>" (craftnet_book), reported back.
-  craft = { args = { "item", "count", "tag" }, once = true, schema = { item = ITEM,
-    count = COUNT, tag = TAG } },
-  craft_cancel = { args = { "item", "tag" }, schema = { item = ITEM, tag = TAG } },
   export_levels = { args = {}, once = true, schema = {} },
 }
 
@@ -283,7 +223,7 @@ logistics_client.MOVES_LEASE = 60
 
 --- Operations that move items or wait for every node: a long timeout (a crossing
 -- between nodes is a chain of calls). Retrying is safe: rpc runs a request once.
-logistics_client.SLOW_OPS = { request = true, find_start = true, find_finish = true, craft = true }
+logistics_client.SLOW_OPS = { request = true, find_start = true, find_finish = true }
 logistics_client.SLOW_TIMEOUT = 30
 
 config.define("blockos.logistics.server", {
@@ -297,15 +237,9 @@ config.define("blockos.logistics.board", {
 })
 config.define("blockos.logistics.board_style", {
   description = "Board on a monitor: auto (the wall when it fits, else the list), wall, list"
-    .. ", craftnet (orders and crafting machines) or master (the whole network).",
+    .. " or master (the whole network).",
   default = "auto",
   type = "string",
-})
-config.define("blockos.logistics.backup", {
-  description = "On the controller: copy the crafting orders, the recipe library and the"
-    .. " levels to BAK- floppies (blank ones are claimed) every few minutes.",
-  default = false,
-  type = "boolean",
 })
 config.define("blockos.logistics.reactions", {
   description = "Redstone outputs that are on while an item is low: { { item, target, side } }.",

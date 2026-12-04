@@ -3,7 +3,7 @@ return {
   name = "logistics-me",
   version = "0.0.0-dev",
   kind = "library",
-  description = "An AE2 ME system as logistics storage and crafting unit (AP ME Bridge)",
+  description = "An AE2 ME system as logistics storage (AP ME Bridge)",
   depends = { ["logistics-node"] = ">=0.1.0-0" },
   optional = true,
   category = "Storage",

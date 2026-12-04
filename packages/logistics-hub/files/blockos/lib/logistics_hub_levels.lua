@@ -1,4 +1,4 @@
---- The hub's levels: watched items against the totals, alarms, and keep-stocked crafting.
+--- The hub's levels: watched items against the totals, and alarms.
 -- Part of the hub (see logistics_hub): attached to a hub when it is made.
 -- @module logistics_hub_levels
 
@@ -14,11 +14,10 @@ local logistics_hub_levels = {}
 --   count_on, is_stale, live_names, record_crossing.
 function logistics_hub_levels.attach(hub, internal)
   local options, config, log = internal.options, internal.config, internal.log
-  local live_names = internal.live_names
   local is_stale = internal.is_stale
 
-  -- The hub is the alert broker for its nodes: level alerts, nodes that stop
-  -- reporting and failed crafting jobs go to the network's alert hub (alerts-hub),
+  -- The hub is the alert broker for its nodes: level alerts and nodes that stop
+  -- reporting go to the network's alert hub (alerts-hub),
   -- which sends them on to Discord, mail and other computers. The services pass
   -- options.raise_alert (alerts.raise). Raising never waits for an answer, but finding
   -- the hub may, so it runs as deferred work where the hub has some.
@@ -34,55 +33,6 @@ function logistics_hub_levels.attach(hub, internal)
         raise_alert(fields)
       end
     end)
-  end
-
-  ---------------------------------------------------------------------------
-  -- Levels
-  ---------------------------------------------------------------------------
-
-  ---------------------------------------------------------------------------
-  -- Crafting (nodes with logistics-crafting report their recipes and jobs)
-  ---------------------------------------------------------------------------
-
-  --- The node that can craft an item, if any.
-  function hub.crafter_for(item, visible)
-    for _, name in ipairs(live_names(visible)) do
-      local crafting = hub.nodes[name].report.crafting
-      for _, craftable in ipairs(crafting and crafting.recipes or {}) do
-        if craftable == item then
-          return name
-        end
-      end
-    end
-    return nil
-  end
-
-  --- Every item some node can craft: [item] = node.
-  function hub.craftable(visible)
-    local items = {}
-    for _, name in ipairs(hub.node_names(visible)) do
-      local crafting = hub.nodes[name].report.crafting
-      for _, item in ipairs(crafting and crafting.recipes or {}) do
-        items[item] = items[item] or name
-      end
-    end
-    return items
-  end
-
-  --- Crafting jobs of every node (running, waiting, and the last few finished).
-  function hub.jobs(visible)
-    local rows = {}
-    for _, name in ipairs(hub.node_names(visible)) do
-      local crafting = hub.nodes[name].report.crafting
-      for _, job in ipairs(crafting and crafting.jobs or {}) do
-        local row = { node = name }
-        for key, value in pairs(job) do
-          row[key] = value
-        end
-        rows[#rows + 1] = row
-      end
-    end
-    return rows
   end
 
   local function raise_level_alerts(sent)
@@ -122,35 +72,6 @@ function logistics_hub_levels.attach(hub, internal)
     raise(list)
   end
 
-  --- Raise an alert for each crafting job of a node that failed since its last report,
-  -- and resolve it when a job for that item is done (hub.update calls this). Jobs that
-  -- finished before the hub first heard of the node are not raised.
-  -- @tparam table entry The node's entry.
-  function hub.note_crafting(entry)
-    local crafting = entry.report.crafting
-    local seen = entry.jobs_seen_at
-    local newest = seen or 0
-    local list = {}
-    for _, job in ipairs(crafting and crafting.jobs or {}) do
-      if type(job.at) == "number" then
-        newest = math.max(newest, job.at)
-        local is_new = seen and job.at > seen
-        local key = ("craft/" .. tostring(job.item)):sub(1, 64)
-        if is_new and job.state == "failed" then
-          list[#list + 1] = { key = key, level = "warn",
-            title = "Crafting " .. tostring(job.item) .. " failed",
-            text = string.format("%s (%d of %d made on %s)", tostring(job.note or "?"),
-              job.made or 0, job.count or 0, entry.name) }
-        elseif is_new and job.state == "done" then
-          list[#list + 1] = { key = key, level = "ok",
-            title = "Crafting " .. tostring(job.item) .. " works again" }
-        end
-      end
-    end
-    entry.jobs_seen_at = newest
-    raise(list)
-  end
-
   --- Compare the merged totals with the watched items and raise alarms. Waits while the
   -- hub warms up after a restart (levels stay due and are checked once it is done).
   function hub.check_levels()
@@ -161,7 +82,6 @@ function logistics_hub_levels.attach(hub, internal)
     hub.levels_due, hub.levels_at = false, logistics_hub.env.clock()
     local states, changes = logistics.evaluate(config, hub.totals(), hub.states)
     hub.states = states
-    hub.keep_stocked(states) -- CraftNet: level demands (logistics_hub_craftnet)
     hub.updated = logistics_hub.env.time()
 
     local wanted = logistics.output_states(config, states)

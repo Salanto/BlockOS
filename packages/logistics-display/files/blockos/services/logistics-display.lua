@@ -6,8 +6,7 @@
 -- * Draws a board on a monitor or Create Display Link when the
 --   `blockos.logistics.board` setting names one (`logistics board <name>`): the wall
 --   (the whole network, animated) on a big monitor, else the list of levels; style
---   "craftnet": orders and every crafting machine (logistics_craftnet_board); "master":
---   nodes, levels, CraftNet and alerts on one screen (logistics_master_board).
+--   "master": nodes, levels and alerts on one screen (logistics_master_board).
 -- * Reactions: redstone outputs that stay on while an item is low, e.g. to run
 --   a farm until it is refilled (`logistics set react ...`).
 --
@@ -23,8 +22,6 @@ local FRAME_SECONDS = 0.3
 local IDLE_FRAME_SECONDS = 1
 -- How often the wall renews its subscription to pushed moves (the hub keeps it longer).
 local SUBSCRIBE_SECONDS = 20
--- How often the CraftNet board's busy machines move.
-local CRAFTNET_FRAME_SECONDS = 0.5
 -- Refreshes without an answer before a hub counts as gone (~30s).
 local MAX_MISSES = 3
 
@@ -179,7 +176,6 @@ local function run(ctx)
   local page = 1
   local shown_board = nil -- the peripheral the board was last drawn on
   local wall = nil -- { name, live, seq, log } while a wall is shown
-  local craftnet = nil -- { name, board } while the CraftNet board is shown
 
   -- The wall on a big monitor (unless the list was asked for), else nil.
   local function wall_for(board)
@@ -209,20 +205,6 @@ local function run(ctx)
     wall.connection = connection
   end
 
-  -- The CraftNet board (style "craftnet" on a monitor): orders and machines.
-  local function draw_craftnet(board, connection)
-    if not (craftnet and craftnet.name == board) then
-      if craftnet then
-        craftnet.board.close()
-      end
-      craftnet = { name = board,
-        board = import("logistics_craftnet_board").new(peripheral.wrap(board)) }
-    end
-    craftnet.board.set_data({ orders = connection.call("orders") or {},
-      capabilities = connection.call("capabilities") or { nodes = {} } })
-    craftnet.board.frame()
-  end
-
   -- The master board (style "master" on a monitor): the whole network on one screen.
   local master = nil -- { name, board } while it is shown
   local function draw_master(board, connection, data)
@@ -231,8 +213,7 @@ local function run(ctx)
         board = import("logistics_master_board").new(peripheral.wrap(board)) }
     end
     master.board.set_data({ status = data, nodes = connection.call("nodes") or {},
-      capabilities = connection.call("capabilities") or { nodes = {} },
-      orders = connection.call("orders") or {}, alerts = connection.call("alerts") or {} })
+      alerts = connection.call("alerts") or {} })
     master.board.frame()
   end
 
@@ -243,21 +224,12 @@ local function run(ctx)
     end
     shown_board = board
     local style = config.get("blockos.logistics.board_style", "auto")
-    if style == "craftnet" and peripheral.hasType(board, logistics_board.MONITOR_TYPE) then
-      wall = nil
-      draw_craftnet(board, connection)
-      return
-    end
     if style == "master" and peripheral.hasType(board, logistics_board.MONITOR_TYPE) then
       wall = nil
       draw_master(board, connection, data)
       return
     end
     master = nil
-    if craftnet then
-      craftnet.board.close()
-      craftnet = nil
-    end
     if wall_for(board) then
       load_wall(connection, data)
       wall.live.frame()
@@ -290,10 +262,6 @@ local function run(ctx)
       pcall(logistics_board.clear, peripheral, shown_board)
       shown_board = nil
       wall = nil
-      if craftnet then
-        pcall(craftnet.board.close)
-        craftnet = nil
-      end
     end
   end
 
@@ -369,12 +337,8 @@ local function run(ctx)
       check_notice()
       timer = os.startTimer(REFRESH_SECONDS)
     elseif event == "timer" and a == frame_timer then
-      -- Frames only while a wall or the CraftNet board is shown; otherwise check back
-      -- now and then.
-      if craftnet then
-        pcall(craftnet.board.frame)
-        frame_timer = os.startTimer(CRAFTNET_FRAME_SECONDS)
-      elseif wall then
+      -- Frames only while a wall is shown; otherwise check back now and then.
+      if wall then
         if os.clock() >= next_subscribe then
           subscribe_wall_moves()
           next_subscribe = os.clock() + SUBSCRIBE_SECONDS
