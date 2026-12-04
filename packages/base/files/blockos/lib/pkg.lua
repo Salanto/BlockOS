@@ -12,6 +12,19 @@
 
 local pkg = {}
 
+--- Where releases are downloaded from: the plain release download links (never
+-- api.github.com, whose limits are shared by everyone on a server's IP).
+pkg.RELEASE_URL = "https://github.com/Salanto/BlockOS/releases/latest/download/"
+
+--- The package server's protocol (served by the server package, see pkg_store).
+pkg.PROTOCOL = "blockos.pkg"
+pkg.OPS = {
+  index = {},
+  fetch = { name = { type = "string", max = 32 } },
+  publish = { raw = "string" },
+  import = {},
+}
+
 --- Package names: lower case, digits and dashes.
 pkg.NAME_PATTERN = "^[a-z][a-z0-9%-]*$"
 

@@ -37,7 +37,7 @@ trap 'rm -rf "$data_dir"' EXIT
 computer_dir="$data_dir/computer/0"
 mkdir -p "$computer_dir/repo"
 
-cp -r "$repo_dir/packages" "$repo_dir/tools" "$repo_dir/tests" \
+cp -r "$repo_dir/packages" "$repo_dir/install" "$repo_dir/tools" "$repo_dir/tests" \
   "$computer_dir/repo/"
 
 printf '%s\n' "$@" > "$computer_dir/harness-args"

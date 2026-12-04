@@ -4,8 +4,7 @@
 --
 -- Writes <out>/<name>.pkg for every package and <out>/index.lua:
 --   { version, packages = { [name] = { version, description, depends, size, sum } } }
--- Every package gets the release's version for now. The bootstrap floppy is added with
--- foundation step 5.
+-- and <out>/install.lua. Every package gets the release's version for now.
 
 local args = { ... }
 local version, out_dir, repo_dir = args[1], args[2], args[3]
@@ -48,4 +47,9 @@ for _, name in ipairs(names) do
   print(string.format("%-24s %7d bytes", name, #raw))
 end
 write(fs.combine(out_dir, "index.lua"), textutils.serialise(index))
+
+-- The install script, as it is: `wget run .../install.lua` downloads it.
+local installer = fs.open(fs.combine(repo_dir, "install/install.lua"), "rb")
+write(fs.combine(out_dir, "install.lua"), installer.readAll())
+installer.close()
 print("index.lua written for " .. version)
