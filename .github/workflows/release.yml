@@ -1,0 +1,31 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: ci
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/install-craftos
+      - name: Build release assets
+        run: tools/build.sh "${{ github.ref_name }}"
+      - name: Publish the GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          # Every release becomes "latest": computers install with
+          # wget run .../releases/latest/download/install.lua, and the server imports
+          # from the same place, so a release that is not latest could not be installed.
+          make_latest: true
+          files: |
+            dist/index.lua
+            dist/*.pkg
+            dist/install.lua
